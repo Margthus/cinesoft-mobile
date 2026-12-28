@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../player/player_screen.dart';
 import '../scanner/scan_controller.dart';
 import '../settings/settings_provider.dart';
+import 'poster_picker_sheet.dart';
 import 'rematch_sheet.dart';
 
 class DetailsScreen extends ConsumerStatefulWidget {
@@ -95,6 +96,39 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Eşleşme güncellendi.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openPosterPicker() async {
+    final detail = _detail;
+    if (detail == null || detail.media.item.tmdbId == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Önce içeriği TMDB ile eşleştirmeniz gerekiyor.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    final updated = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PosterPickerSheet(
+        mediaId: widget.mediaId,
+        tmdbId: detail.media.item.tmdbId!,
+        type: detail.media.item.type,
+      ),
+    );
+    if (updated == true) {
+      await _loadDetail();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Afiş güncellendi.')),
         );
       }
     }
@@ -250,6 +284,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                         child: hasPoster
                             ? Image.file(
                                 File(item.posterLocalPath!),
+                                key: ValueKey(item.posterLocalPath),
                                 width: 105,
                                 height: 158,
                                 fit: BoxFit.cover,
@@ -357,9 +392,12 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                   ),
                                 ),
                                 ActionChip(
-                                  avatar: const Icon(Icons.edit, size: 15),
-                                  label: const Text('Yanlış Eşleşti'),
-                                  onPressed: _openRematch,
+                                  avatar: const Icon(
+                                    Icons.image_outlined,
+                                    size: 15,
+                                  ),
+                                  label: const Text('Posteri Değiş'),
+                                  onPressed: _openPosterPicker,
                                 ),
                               ],
                             ),

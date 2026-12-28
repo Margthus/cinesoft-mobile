@@ -154,6 +154,43 @@ class MetadataSyncService {
     );
   }
 
+  /// Downloads and applies a user-selected alternative TMDB poster for [mediaId].
+  Future<bool> updateCustomPoster({
+    required int mediaId,
+    required String tmdbPosterPath,
+  }) async {
+    final item = await (_db.select(_db.mediaItems)
+          ..where((t) => t.id.equals(mediaId)))
+        .getSingleOrNull();
+    if (item == null) return false;
+
+    final safeSlug = tmdbPosterPath
+        .replaceAll('/', '')
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '');
+    final fileName =
+        '${item.type}_${item.tmdbId ?? mediaId}_poster_$safeSlug';
+
+    final newLocalPath = await _imageCache.cacheTmdbImage(
+      tmdbPath: tmdbPosterPath,
+      kind: ImageKind.poster,
+      cacheFileName: fileName,
+    );
+    if (newLocalPath == null) return false;
+
+    final oldPoster = item.posterLocalPath;
+    await (_db.update(_db.mediaItems)..where((t) => t.id.equals(mediaId))).write(
+      MediaItemsCompanion(
+        posterLocalPath: Value(newLocalPath),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+
+    if (oldPoster != null && oldPoster != newLocalPath) {
+      await _imageCache.deleteFiles([oldPoster]);
+    }
+    return true;
+  }
+
   /// Manual Rematch: clears old metadata & images, then hydrates with the user's chosen TMDB ID.
   Future<bool> rematchMediaItem({
     required int mediaId,

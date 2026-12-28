@@ -7,6 +7,18 @@ import '../../features/settings/settings_provider.dart';
 import '../constants/app_constants.dart';
 import '../storage/image_cache_service.dart';
 
+class TmdbPosterOption {
+  const TmdbPosterOption({
+    required this.filePath,
+    this.langCode,
+    this.voteAverage = 0,
+  });
+
+  final String filePath;
+  final String? langCode;
+  final double voteAverage;
+}
+
 class TmdbSearchResult {
   const TmdbSearchResult({
     required this.tmdbId,
@@ -468,6 +480,71 @@ class TmdbClient {
       airDate: data['air_date']?.toString(),
       episodes: episodes,
     );
+  }
+
+  /// Fetches alternative poster artworks for a movie or series from TMDB `images.posters`.
+  Future<List<TmdbPosterOption>> getAvailablePosters({
+    required int tmdbId,
+    required String type,
+    required String lang,
+  }) async {
+    final tmdbType = type == 'series' ? 'tv' : 'movie';
+    final shortLang = lang.split('-').first;
+
+    final data = await _requestProxyOrDirect(
+      workerType: tmdbType,
+      directPath: '/$tmdbType/$tmdbId',
+      lang: lang,
+      id: tmdbId,
+      extraDirectParams: {
+        'append_to_response': 'credits,images',
+        'include_image_language': '$shortLang,en,null',
+      },
+    );
+    if (data == null) return [];
+
+    final images = data['images'];
+    final seen = <String>{};
+    final posters = <TmdbPosterOption>[];
+
+    if (images is Map && images['posters'] is List) {
+      for (final raw in images['posters'] as List) {
+        if (raw is! Map) continue;
+        final fp = raw['file_path']?.toString();
+        if (fp == null || fp.isEmpty || !seen.add(fp)) continue;
+        posters.add(
+          TmdbPosterOption(
+            filePath: fp,
+            langCode: raw['iso_639_1']?.toString(),
+            voteAverage: (raw['vote_average'] is num)
+                ? (raw['vote_average'] as num).toDouble()
+                : 0,
+          ),
+        );
+      }
+    }
+
+    // Fallback: include main poster_path if images list was empty
+    final mainPoster = data['poster_path']?.toString();
+    if (mainPoster != null && mainPoster.isNotEmpty && seen.add(mainPoster)) {
+      posters.insert(0, TmdbPosterOption(filePath: mainPoster));
+    }
+
+    // Sort: user's language first, then English, then textless (null), then by rating
+    int langRank(String? l) {
+      if (l == shortLang) return 0;
+      if (l == 'en') return 1;
+      if (l == null || l.isEmpty) return 2;
+      return 3;
+    }
+
+    posters.sort((a, b) {
+      final cmp = langRank(a.langCode).compareTo(langRank(b.langCode));
+      if (cmp != 0) return cmp;
+      return b.voteAverage.compareTo(a.voteAverage);
+    });
+
+    return posters;
   }
 }
 
