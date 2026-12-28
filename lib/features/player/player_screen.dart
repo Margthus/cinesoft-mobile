@@ -90,8 +90,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   Timer? _sleepTimer;
   int? _sleepMinutesRemaining;
 
-  Duration _position = Duration.zero;
-  Duration _duration = Duration.zero;
+  final ValueNotifier<Duration> _positionNotifier =
+      ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration> _durationNotifier =
+      ValueNotifier(Duration.zero);
   bool _isPlaying = false;
   bool _isBuffering = false;
   double _playbackSpeed = 1.0;
@@ -133,16 +135,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
     _player = Player(
       configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
+        bufferSize: 8 * 1024 * 1024,
       ),
     );
-    _controller = VideoController(_player);
+    _controller = VideoController(
+      _player,
+      configuration: const VideoControllerConfiguration(
+        enableHardwareAcceleration: true,
+      ),
+    );
 
     _enterFullscreenLandscape();
     _initBrightness();
-    _configureMpvProperties();
     _bindStreams();
-    _openCurrentItem();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeAndOpen();
+    });
+  }
+
+  Future<void> _initializeAndOpen() async {
+    await _configureMpvProperties();
+    if (!mounted) return;
+    await _openCurrentItem();
   }
 
   Future<void> _initBrightness() async {
@@ -236,13 +250,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _subs.add(
       _player.stream.position.listen((pos) {
         if (!mounted) return;
-        setState(() => _position = pos);
+        _positionNotifier.value = pos;
       }),
     );
     _subs.add(
       _player.stream.duration.listen((dur) {
         if (!mounted) return;
-        setState(() => _duration = dur);
+        _durationNotifier.value = dur;
         if (!_initialSeekDone &&
             dur.inMilliseconds > 0 &&
             _currentItem.initialPositionMs > 3000) {
@@ -347,8 +361,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Future<void> _saveProgressNow({bool forceCompleted = false}) async {
-    final durMs = _duration.inMilliseconds;
-    final posMs = _position.inMilliseconds;
+    final durMs = _durationNotifier.value.inMilliseconds;
+    final posMs = _positionNotifier.value.inMilliseconds;
     if (durMs <= 0 && !forceCompleted) return;
 
     final ratio = durMs > 0 ? posMs / durMs : 0.0;
@@ -432,9 +446,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   void _seekRelative(int seconds) {
-    final maxMs =
-        _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 1 << 30;
-    final targetMs = (_position.inMilliseconds + seconds * 1000).clamp(0, maxMs);
+    final durMs = _durationNotifier.value.inMilliseconds;
+    final maxMs = durMs > 0 ? durMs : 1 << 30;
+    final targetMs =
+        (_positionNotifier.value.inMilliseconds + seconds * 1000)
+            .clamp(0, maxMs);
     _player.seek(Duration(milliseconds: targetMs));
     _saveProgressNow();
     _flashQuick(seconds > 0 ? '+${seconds}s' : '${seconds}s');
@@ -1014,6 +1030,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       s.cancel();
     }
     _saveProgressNow();
+    _positionNotifier.dispose();
+    _durationNotifier.dispose();
     _player.dispose();
     _exitFullscreenLandscape();
     super.dispose();
@@ -1035,9 +1053,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           color: subColor,
           fontWeight: FontWeight.w700,
           shadows: const [
-            Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1.2, 1.2)),
-            Shadow(color: Colors.black, blurRadius: 4, offset: Offset(-1.2, -1.2)),
-            Shadow(color: Colors.black, blurRadius: 8, offset: Offset(0, 2)),
+            Shadow(color: Colors.black, blurRadius: 3, offset: Offset(0, 1.5)),
           ],
         ),
         padding: EdgeInsets.fromLTRB(28, 0, 28, _subtitleBottomPadding),
@@ -1050,8 +1066,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         child: videoWidget,
       );
     }
-
-    final remaining = _duration - _position;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1101,12 +1115,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 }
               },
               onHorizontalDragStart: (details) {
-                if (_isLocked || _duration.inMilliseconds <= 0) return;
+                if (_isLocked || _durationNotifier.value.inMilliseconds <= 0) {
+                  return;
+                }
                 _gestureStartX = details.globalPosition.dx;
-                _seekStartPos = _position;
+                _seekStartPos = _positionNotifier.value;
                 setState(() {
                   _activeGesture = _ActiveGesture.seek;
-                  _seekPreviewPos = _position;
+                  _seekPreviewPos = _seekStartPos;
                 });
               },
               onHorizontalDragUpdate: (details) {
@@ -1116,7 +1132,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 final deltaSec = (dx / 100.0 * 15.0).round();
                 final targetMs =
                     (_seekStartPos.inMilliseconds + deltaSec * 1000)
-                        .clamp(0, _duration.inMilliseconds);
+                        .clamp(0, _durationNotifier.value.inMilliseconds);
                 setState(() {
                   _seekPreviewPos = Duration(milliseconds: targetMs);
                 });
@@ -1202,7 +1218,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '${_formatDuration(_seekPreviewPos!)} / ${_formatDuration(_duration)}',
+                        '${_formatDuration(_seekPreviewPos!)} / ${_formatDuration(_durationNotifier.value)}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 20,
@@ -1474,62 +1490,80 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              _formatDuration(_position),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Expanded(
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 3.5,
-                                  thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 7,
-                                  ),
-                                  activeTrackColor: AppTheme.accent,
-                                  thumbColor: AppTheme.accent,
-                                  inactiveTrackColor: Colors.white24,
-                                ),
-                                child: Slider(
-                                  value: _duration.inMilliseconds > 0
-                                      ? _position.inMilliseconds
-                                          .clamp(0, _duration.inMilliseconds)
-                                          .toDouble()
-                                      : 0,
-                                  max: _duration.inMilliseconds > 0
-                                      ? _duration.inMilliseconds.toDouble()
-                                      : 1,
-                                  onChanged: (v) {
-                                    _player.seek(
-                                      Duration(milliseconds: v.round()),
-                                    );
-                                    _restartHideTimer();
-                                  },
-                                  onChangeEnd: (_) => _saveProgressNow(),
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => setState(
-                                () => _showRemainingTime = !_showRemainingTime,
-                              ),
-                              child: Text(
-                                _showRemainingTime
-                                    ? '-${_formatDuration(remaining)}'
-                                    : _formatDuration(_duration),
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
+                        ValueListenableBuilder<Duration>(
+                          valueListenable: _durationNotifier,
+                          builder: (_, duration, _) {
+                            return ValueListenableBuilder<Duration>(
+                              valueListenable: _positionNotifier,
+                              builder: (_, position, _) {
+                                final remaining = duration - position;
+                                return Row(
+                                  children: [
+                                    Text(
+                                      _formatDuration(position),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 3.5,
+                                          thumbShape:
+                                              const RoundSliderThumbShape(
+                                            enabledThumbRadius: 7,
+                                          ),
+                                          activeTrackColor: AppTheme.accent,
+                                          thumbColor: AppTheme.accent,
+                                          inactiveTrackColor: Colors.white24,
+                                        ),
+                                        child: Slider(
+                                          value: duration.inMilliseconds > 0
+                                              ? position.inMilliseconds
+                                                  .clamp(
+                                                    0,
+                                                    duration.inMilliseconds,
+                                                  )
+                                                  .toDouble()
+                                              : 0,
+                                          max: duration.inMilliseconds > 0
+                                              ? duration.inMilliseconds
+                                                  .toDouble()
+                                              : 1,
+                                          onChanged: (v) {
+                                            _player.seek(
+                                              Duration(milliseconds: v.round()),
+                                            );
+                                            _restartHideTimer();
+                                          },
+                                          onChangeEnd: (_) =>
+                                              _saveProgressNow(),
+                                        ),
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: () => setState(
+                                        () => _showRemainingTime =
+                                            !_showRemainingTime,
+                                      ),
+                                      child: Text(
+                                        _showRemainingTime
+                                            ? '-${_formatDuration(remaining)}'
+                                            : _formatDuration(duration),
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                          },
                         ),
                         Row(
                           children: [
