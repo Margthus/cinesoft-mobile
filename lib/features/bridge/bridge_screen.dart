@@ -41,34 +41,82 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
 
   Future<void> _pairDialog(DiscoveredPc pc, AppStrings s) async {
     final pinCtrl = TextEditingController();
-    final pin = await showDialog<String>(
+    final focusNode = FocusNode();
+    final pin = await showGeneralDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text('${pc.pcName} (${pc.ip})'),
-        content: TextField(
-          controller: pinCtrl,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          autofocus: true,
-          decoration: InputDecoration(labelText: s.pinLabel),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(s.cancel),
+      barrierDismissible: true,
+      barrierLabel: s.cancel,
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 140),
+      pageBuilder: (ctx, _, _) {
+        Future<void>.delayed(const Duration(milliseconds: 180), () {
+          if (ctx.mounted && focusNode.canRequestFocus) {
+            focusNode.requestFocus();
+          }
+        });
+        return SafeArea(
+          child: Align(
+            alignment: const Alignment(0, -0.45),
+            child: Material(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(18),
+              elevation: 8,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${pc.pcName} (${pc.ip})',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: pinCtrl,
+                        focusNode: focusNode,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+                        decoration: InputDecoration(labelText: s.pinLabel),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: Text(s.cancel),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () =>
+                                Navigator.pop(ctx, pinCtrl.text.trim()),
+                            child: Text(s.connect),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, pinCtrl.text.trim()),
-            child: Text(s.connect),
-          ),
-        ],
-      ),
+        );
+      },
+      transitionBuilder: (_, anim, _, child) =>
+          FadeTransition(opacity: anim, child: child),
     );
-    Future<void>.delayed(
-      const Duration(milliseconds: 300),
-      pinCtrl.dispose,
-    );
+    Future<void>.delayed(const Duration(milliseconds: 300), () {
+      pinCtrl.dispose();
+      focusNode.dispose();
+    });
 
     if (pin != null && pin.isNotEmpty) {
       setState(() => _pairing = true);
