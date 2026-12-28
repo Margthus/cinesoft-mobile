@@ -316,4 +316,31 @@ class AppStrings {
   String get rotateScreen => _t(tr: 'Ekranı Döndür', en: 'Rotate Screen', es: 'Rotar pantalla', de: 'Bildschirm drehen', fr: 'Pivoter l\'écran');
   String get lockScreen => _t(tr: 'Ekranı Kilitle', en: 'Lock Screen', es: 'Bloquear pantalla', de: 'Bildschirm sperren', fr: 'Verrouiller l\'écran');
   String get nextEpisode => _t(tr: 'Sonraki Bölüm', en: 'Next Episode', es: 'Siguiente episodio', de: 'Nächste Folge', fr: 'Épisode suivant');
+
+  // PC Bridge
+  String get navPcBridge => _t(tr: 'PC Köprüsü', en: 'PC Bridge', es: 'Puente PC', de: 'PC-Brücke', fr: 'Pont PC');
+  String get navPcShort => _t(tr: 'PC', en: 'PC', es: 'PC', de: 'PC', fr: 'PC');
+  String get bridgeSubtitle => _t(
+        tr: 'Aynı Wi-Fi\'daki Windows Cinesoft kütüphanene bağlan ve tek tıkla aktar.',
+        en: 'Connect to Windows Cinesoft on the same Wi-Fi and transfer with one tap.',
+        es: 'Conéctate a Cinesoft en Windows por Wi-Fi y transfiere con un toque.',
+        de: 'Verbinde dich im selben WLAN mit Windows Cinesoft und übertrage per Tipp.',
+        fr: 'Connectez-vous à Cinesoft Windows en Wi-Fi et transférez en un clic.',
+      );
+  String get scanForPc => _t(tr: 'Wi-Fi\'da PC Ara', en: 'Scan Wi-Fi for PC', es: 'Buscar PC en Wi-Fi', de: 'PC im WLAN suchen', fr: 'Chercher PC en Wi-Fi');
+  String get scanningForPc => _t(tr: 'Bilgisayar aranıyor...', en: 'Searching for PC...', es: 'Buscando PC...', de: 'Suche nach PC...', fr: 'Recherche du PC...');
+  String get manualConnect => _t(tr: 'Elle Bağlan', en: 'Manual Connect', es: 'Conexión manual', de: 'Manuell verbinden', fr: 'Connexion manuelle');
+  String get ipAddressLabel => _t(tr: 'PC IP Adresi (örn. 192.168.1.35)', en: 'PC IP Address (e.g. 192.168.1.35)', es: 'IP del PC (ej. 192.168.1.35)', de: 'PC-IP-Adresse (z. B. 192.168.1.35)', fr: 'Adresse IP du PC (ex. 192.168.1.35)');
+  String get pinLabel => _t(tr: '6 Haneli PIN', en: '6-Digit PIN', es: 'PIN de 6 dígitos', de: '6-stellige PIN', fr: 'PIN à 6 chiffres');
+  String get connect => _t(tr: 'Bağlan', en: 'Connect', es: 'Conectar', de: 'Verbinden', fr: 'Connecter');
+  String get disconnect => _t(tr: 'Bağlantıyı Kes', en: 'Disconnect', es: 'Desconectar', de: 'Trennen', fr: 'Déconnecter');
+  String get connected => _t(tr: 'Bağlı', en: 'Connected', es: 'Conectado', de: 'Verbunden', fr: 'Connecté');
+  String get transfers => _t(tr: 'Aktarımlar', en: 'Transfers', es: 'Transferencias', de: 'Übertragungen', fr: 'Transferts');
+  String get pcLibrary => _t(tr: 'PC Kütüphanesi', en: 'PC Library', es: 'Biblioteca del PC', de: 'PC-Mediathek', fr: 'Bibliothèque PC');
+  String get downloadToDevice => _t(tr: 'Cihaza İndir', en: 'Download', es: 'Descargar', de: 'Laden', fr: 'Télécharger');
+  String get downloadStarted => _t(tr: 'Aktarım başladı, bitince kütüphaneye eklenecek.', en: 'Transfer started; will be added to library when done.', es: 'Transferencia iniciada; se añadirá a la biblioteca.', de: 'Übertragung gestartet; wird danach zur Mediathek hinzugefügt.', fr: 'Transfert démarré ; sera ajouté à la bibliothèque.');
+  String get noPcFound => _t(tr: 'Aynı Wi-Fi\'da açık Cinesoft PC bulunamadı. Elle IP girebilirsin.', en: 'No Cinesoft PC found on Wi-Fi. You can connect manually.', es: 'No se encontró ningún PC en Wi-Fi. Puedes conectar manualmente.', de: 'Kein Cinesoft-PC im WLAN gefunden. Manuell verbinden.', fr: 'Aucun PC Cinesoft trouvé en Wi-Fi. Connexion manuelle possible.');
+  String get pcLibraryEmpty => _t(tr: 'PC kütüphanesinde aktarılacak içerik yok.', en: 'No items in PC library.', es: 'No hay títulos en la biblioteca del PC.', de: 'Keine Inhalte in der PC-Mediathek.', fr: 'Aucun contenu dans la bibliothèque PC.');
+  String get transferDone => _t(tr: 'Tamamlandı', en: 'Completed', es: 'Completado', de: 'Abgeschlossen', fr: 'Terminé');
+  String get transferQueued => _t(tr: 'Sırada', en: 'Queued', es: 'En cola', de: 'Warteschlange', fr: 'En attente');
 }

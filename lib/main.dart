@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants/app_constants.dart';
 import 'core/l10n/app_strings.dart';
 import 'core/theme/app_theme.dart';
+import 'features/bridge/bridge_screen.dart';
 import 'features/library/library_screen.dart';
 import 'features/scanner/scan_controller.dart';
 import 'features/settings/settings_provider.dart';
@@ -116,8 +117,9 @@ class _HomeShellState extends ConsumerState<_HomeShell>
         index: _index,
         children: [
           LibraryScreen(
-            onOpenSettings: () => setState(() => _index = 1),
+            onOpenSettings: () => setState(() => _index = 2),
           ),
+          const BridgeScreen(),
           const SettingsScreen(),
         ],
       ),
@@ -136,6 +138,11 @@ class _HomeShellState extends ConsumerState<_HomeShell>
               icon: const Icon(Icons.video_library_outlined),
               selectedIcon: const Icon(Icons.video_library),
               label: s.navLibrary,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.devices_outlined),
+              selectedIcon: const Icon(Icons.devices_rounded),
+              label: s.navPcShort,
             ),
             NavigationDestination(
               icon: const Icon(Icons.settings_outlined),
