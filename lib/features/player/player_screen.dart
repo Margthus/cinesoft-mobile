@@ -177,7 +177,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
 
     _enterFullscreenLandscape();
-    _initBrightness();
+    _initNativePlayerControl();
     _bindStreams();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeAndOpen();
@@ -190,12 +190,32 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     await _openCurrentItem();
   }
 
-  Future<void> _initBrightness() async {
-    try {
-      final val = await _brightnessChannel.invokeMethod<double>('getBrightness');
-      if (val != null && mounted) {
-        setState(() => _brightness = val.clamp(0.01, 1.0));
+  Future<void> _initNativePlayerControl() async {
+    _brightnessChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onVolumeKey' && mounted && !_isLocked) {
+        final delta = (call.arguments is num)
+            ? (call.arguments as num).toDouble()
+            : 0.0;
+        _volume = (_volume + delta).clamp(0.0, 150.0);
+        _player.setVolume(_volume);
+        _feedbackTimer?.cancel();
+        setState(() => _activeGesture = _ActiveGesture.volume);
+        _feedbackTimer = Timer(const Duration(milliseconds: 900), () {
+          if (mounted && _activeGesture == _ActiveGesture.volume) {
+            setState(() => _activeGesture = _ActiveGesture.none);
+          }
+        });
       }
+    });
+    try {
+      await _brightnessChannel.invokeMethod<void>(
+        'setPlayerActive',
+        {'active': true},
+      );
+      final val = await _brightnessChannel.invokeMethod<double>('getBrightness');
+      final initial = (val ?? 0.5).clamp(0.05, 1.0);
+      await _applyBrightness(initial);
+      if (mounted) setState(() => _brightness = initial);
     } catch (_) {}
   }
 
@@ -237,7 +257,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Future<void> _exitFullscreenLandscape() async {
+    _brightnessChannel.setMethodCallHandler(null);
     try {
+      await _brightnessChannel.invokeMethod<void>(
+        'setPlayerActive',
+        {'active': false},
+      );
       await _brightnessChannel.invokeMethod<void>('resetBrightness');
     } catch (_) {}
     await WakelockPlus.disable();
@@ -1114,10 +1139,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           // 1. Video Surface
           Center(child: videoWidget),
 
-          // 2. Full-screen Gesture Layer (always active on middle area even when HUD is open)
+          // 2. Full-screen Gesture Layer (opaque transparent layer guarantees every drag is captured)
           Positioned.fill(
             child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
+              behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
               onDoubleTapDown: (details) {
                 if (_isLocked) return;
@@ -1127,6 +1152,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               },
               onVerticalDragStart: (details) {
                 if (_isLocked) return;
+                _feedbackTimer?.cancel();
                 final isLeft =
                     details.globalPosition.dx < screenSize.width / 2;
                 setState(() {
@@ -1137,7 +1163,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               },
               onVerticalDragUpdate: (details) {
                 if (_isLocked) return;
-                final delta = -details.delta.dy / (screenSize.height * 0.65);
+                final delta = -details.delta.dy / (screenSize.height * 0.55);
                 if (_activeGesture == _ActiveGesture.brightness) {
                   _applyBrightness(_brightness + delta);
                   setState(() {});
@@ -1167,7 +1193,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               onHorizontalDragUpdate: (details) {
                 if (_isLocked || _activeGesture != _ActiveGesture.seek) return;
                 final dx = details.globalPosition.dx - _gestureStartX;
-                // 100px horizontal drag = ~15 seconds seek
                 final deltaSec = (dx / 100.0 * 15.0).round();
                 final targetMs =
                     (_seekStartPos.inMilliseconds + deltaSec * 1000)
@@ -1187,6 +1212,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   _seekPreviewPos = null;
                 });
               },
+              child: const ColoredBox(color: Colors.transparent),
             ),
           ),
 
@@ -1198,13 +1224,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
 
-          // 4. Vertical Brightness Bar (Left)
+          // 4. Vertical Brightness Bar (shown on RIGHT when dragging LEFT side)
           if (_activeGesture == _ActiveGesture.brightness)
             IgnorePointer(
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: Alignment.centerRight,
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 32),
+                  padding: const EdgeInsets.only(right: 36),
                   child: _VerticalMeter(
                     icon: _brightness < 0.35
                         ? Icons.brightness_low
@@ -1218,13 +1244,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
 
-          // 5. Vertical Volume Bar (Right, supports up to 150% boost)
+          // 5. Vertical Volume Bar (shown on LEFT when dragging RIGHT side)
           if (_activeGesture == _ActiveGesture.volume)
             IgnorePointer(
               child: Align(
-                alignment: Alignment.centerRight,
+                alignment: Alignment.centerLeft,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 32),
+                  padding: const EdgeInsets.only(left: 36),
                   child: _VerticalMeter(
                     icon: _volume == 0
                         ? Icons.volume_off
