@@ -197,6 +197,7 @@ class BridgeController extends Notifier<BridgeState> {
   }
 
   Future<void> disconnect() async {
+    final pc = state.pairedPc;
     _pushPollTimer?.cancel();
     for (final ct in _cancelTokens.values) {
       ct.cancel('cancelled');
@@ -205,6 +206,10 @@ class BridgeController extends Notifier<BridgeState> {
     _pendingQueue.clear();
     _jobMetaById.clear();
     await _setHighPerfLock(false);
+
+    if (pc != null) {
+      await ref.read(bridgeServiceProvider).unpair(pc);
+    }
 
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.remove(_kPcName);

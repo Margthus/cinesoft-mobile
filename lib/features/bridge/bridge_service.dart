@@ -119,6 +119,19 @@ class BridgeService {
     );
   }
 
+  Future<void> unpair(PairedPcConfig pc) async {
+    try {
+      await _dio.post<dynamic>(
+        '${pc.baseUrl}/bridge/unpair',
+        options: Options(
+          headers: {'X-Bridge-Token': pc.token},
+          sendTimeout: const Duration(seconds: 3),
+          receiveTimeout: const Duration(seconds: 3),
+        ),
+      );
+    } catch (_) {}
+  }
+
   Future<List<BridgeLibraryItem>> fetchLibrary(PairedPcConfig pc) async {
     final resp = await _dio.get<dynamic>(
       '${pc.baseUrl}/bridge/library',
