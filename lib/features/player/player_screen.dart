@@ -1479,12 +1479,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (_hasPrevious) ...[
+                  if (widget.queue.length > 1) ...[
                     IconButton(
                       iconSize: 32,
                       color: Colors.white,
+                      disabledColor: Colors.white24,
                       icon: const Icon(Icons.skip_previous_rounded),
-                      onPressed: () => _playEpisodeAt(_currentIndex - 1),
+                      onPressed: _hasPrevious
+                          ? () => _playEpisodeAt(_currentIndex - 1)
+                          : null,
                     ),
                     const SizedBox(width: 12),
                   ],
@@ -1521,13 +1524,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       _restartHideTimer();
                     },
                   ),
-                  if (_hasNext) ...[
+                  if (widget.queue.length > 1) ...[
                     const SizedBox(width: 12),
                     IconButton(
                       iconSize: 32,
                       color: Colors.white,
+                      disabledColor: Colors.white24,
                       icon: const Icon(Icons.skip_next_rounded),
-                      onPressed: () => _playEpisodeAt(_currentIndex + 1),
+                      onPressed: _hasNext
+                          ? () => _playEpisodeAt(_currentIndex + 1)
+                          : null,
                     ),
                   ],
                 ],
