@@ -3,22 +3,23 @@ import 'package:flutter/material.dart';
 class AppTheme {
   AppTheme._();
 
-  static const Color background = Color(0xFF0B0D12);
-  static const Color surface = Color(0xFF141822);
-  static const Color surfaceElevated = Color(0xFF1C2230);
-  static const Color accent = Color(0xFFF5A623);
-  static const Color accentSoft = Color(0x33F5A623);
-  static const Color textPrimary = Color(0xFFF3F5F9);
-  static const Color textSecondary = Color(0xFF9AA4B8);
-  static const Color divider = Color(0xFF232A3A);
-  static const Color danger = Color(0xFFE55353);
-  static const Color success = Color(0xFF38C172);
+  // Muted, eye-friendly dark obsidian + soft cyan-teal palette inspired by the Cinesoft logo.
+  static const Color background = Color(0xFF0A0D11);
+  static const Color surface = Color(0xFF12171E);
+  static const Color surfaceElevated = Color(0xFF1A222C);
+  static const Color accent = Color(0xFF2DD4BF);
+  static const Color accentSoft = Color(0x262DD4BF);
+  static const Color textPrimary = Color(0xFFF1F5F9);
+  static const Color textSecondary = Color(0xFF8E9CAE);
+  static const Color divider = Color(0xFF222B36);
+  static const Color danger = Color(0xFFE06363);
+  static const Color success = Color(0xFF34D399);
 
   static ThemeData get darkTheme {
     final colorScheme = ColorScheme.dark(
       primary: accent,
-      onPrimary: const Color(0xFF14110B),
-      secondary: const Color(0xFF60A5FA),
+      onPrimary: const Color(0xFF071A18),
+      secondary: const Color(0xFF5EEAD4),
       surface: surface,
       onSurface: textPrimary,
       error: danger,
@@ -58,7 +59,7 @@ class AppTheme {
         selectedColor: accent,
         labelStyle: const TextStyle(color: textPrimary, fontSize: 13),
         secondaryLabelStyle: const TextStyle(
-          color: Color(0xFF14110B),
+          color: Color(0xFF071A18),
           fontWeight: FontWeight.w600,
           fontSize: 13,
         ),

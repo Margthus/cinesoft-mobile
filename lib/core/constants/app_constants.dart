@@ -1,7 +1,7 @@
 class AppConstants {
   AppConstants._();
 
-  static const String appName = 'Raf';
+  static const String appName = 'Cinesoft';
 
   /// Default Cloudflare Worker proxy URL for TMDB API requests.
   static const String defaultProxyUrl =

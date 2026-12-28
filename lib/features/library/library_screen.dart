@@ -153,7 +153,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Raf',
+                                'Cinesoft',
                                 style: TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w800,
@@ -1042,7 +1042,7 @@ class _EmptyLibraryState extends StatelessWidget {
             Text(
               hasActiveFilter
                   ? 'Farklı bir arama veya filtre deneyin.'
-                  : 'Ayarlar bölümünden film/dizi klasörlerini ekle, gerisini Raf halletsin.',
+                  : 'Ayarlar bölümünden film/dizi klasörlerini ekle, gerisini Cinesoft halletsin.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: AppTheme.textSecondary),
             ),
