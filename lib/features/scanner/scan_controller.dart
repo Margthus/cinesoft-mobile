@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/network/tmdb_client.dart';
 import '../settings/settings_provider.dart';
 import 'file_scanner_service.dart';
@@ -66,10 +67,11 @@ class ScanController extends Notifier<ScanStatus> {
 
   Future<void> scanAndSync() async {
     if (state.isBusy) return;
+    final s = AppStrings.of(ref.read(settingsProvider).language);
 
-    state = const ScanStatus(
+    state = ScanStatus(
       isBusy: true,
-      stage: 'Klasörler taranıyor...',
+      stage: s.scanningFolders,
     );
 
     try {
@@ -78,9 +80,7 @@ class ScanController extends Notifier<ScanStatus> {
 
       state = ScanStatus(
         isBusy: true,
-        stage: 'TMDB verileri çekiliyor...',
-        lastSummary:
-            '${scanResult.totalFilesFound} video bulundu (${scanResult.newMoviesAdded} yeni film, ${scanResult.newSeriesAdded} yeni dizi)',
+        stage: s.fetchingTmdb,
       );
 
       final sync = ref.read(metadataSyncServiceProvider);
@@ -88,7 +88,7 @@ class ScanController extends Notifier<ScanStatus> {
         onProgress: (completed, total, title) {
           state = state.copyWith(
             isBusy: true,
-            stage: 'TMDB indiriliyor ($completed/$total)',
+            stage: s.downloadingTmdb(completed, total),
             currentItem: title,
             completed: completed,
             total: total,
@@ -96,9 +96,29 @@ class ScanController extends Notifier<ScanStatus> {
         },
       );
 
+      // Also ensure existing matched items have translations in the active language
+      if (!syncResult.networkFailed) {
+        final activeLang = ref.read(settingsProvider).language;
+        await sync.syncMissingTranslationsForLanguage(
+          activeLang,
+          onProgress: (completed, total, title) {
+            state = state.copyWith(
+              isBusy: true,
+              stage: s.syncingLanguage(completed, total),
+              currentItem: title,
+              completed: completed,
+              total: total,
+            );
+          },
+        );
+      }
+
       final summary = syncResult.networkFailed
-          ? 'Çevrimdışı: ${scanResult.totalFilesFound} dosya tarandı. ${syncResult.errorMessage ?? ''}'
-          : 'Tarama tamamlandı: ${scanResult.totalFilesFound} dosya, ${syncResult.matchedCount} yeni eşleşme.';
+          ? s.offlineSummary(scanResult.totalFilesFound)
+          : s.scanDoneSummary(
+              scanResult.totalFilesFound,
+              syncResult.matchedCount,
+            );
 
       state = ScanStatus(
         isBusy: false,
@@ -109,8 +129,37 @@ class ScanController extends Notifier<ScanStatus> {
       state = ScanStatus(
         isBusy: false,
         stage: '',
-        lastSummary: 'Tarama hatası: $e',
+        lastSummary: '$e',
       );
+    }
+  }
+
+  Future<void> syncLanguage(String langCode) async {
+    if (state.isBusy) return;
+    final s = AppStrings.of(langCode);
+
+    state = ScanStatus(
+      isBusy: true,
+      stage: s.fetchingTmdb,
+    );
+
+    try {
+      final sync = ref.read(metadataSyncServiceProvider);
+      await sync.syncMissingTranslationsForLanguage(
+        langCode,
+        onProgress: (completed, total, title) {
+          state = state.copyWith(
+            isBusy: true,
+            stage: s.syncingLanguage(completed, total),
+            currentItem: title,
+            completed: completed,
+            total: total,
+          );
+        },
+      );
+      state = const ScanStatus(isBusy: false);
+    } catch (_) {
+      state = const ScanStatus(isBusy: false);
     }
   }
 }

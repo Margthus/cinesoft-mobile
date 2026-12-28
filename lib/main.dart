@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/constants/app_constants.dart';
+import 'core/l10n/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'features/library/library_screen.dart';
 import 'features/scanner/scan_controller.dart';
@@ -109,6 +110,7 @@ class _HomeShellState extends ConsumerState<_HomeShell>
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
     return Scaffold(
       body: IndexedStack(
         index: _index,
@@ -129,16 +131,16 @@ class _HomeShellState extends ConsumerState<_HomeShell>
           height: 64,
           selectedIndex: _index,
           onDestinationSelected: (i) => setState(() => _index = i),
-          destinations: const [
+          destinations: [
             NavigationDestination(
-              icon: Icon(Icons.video_library_outlined),
-              selectedIcon: Icon(Icons.video_library),
-              label: 'Kütüphane',
+              icon: const Icon(Icons.video_library_outlined),
+              selectedIcon: const Icon(Icons.video_library),
+              label: s.navLibrary,
             ),
             NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Ayarlar',
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings),
+              label: s.navSettings,
             ),
           ],
         ),

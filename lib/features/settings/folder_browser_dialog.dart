@@ -1,15 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/constants/app_constants.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import 'settings_provider.dart';
 
-/// Direct filesystem directory browser that uses MANAGE_EXTERNAL_STORAGE
-/// so users can freely select `/storage/emulated/0/Download`, `Movies`, etc.
-/// without hitting Android SAF's "Can't use this folder" restriction.
-class FolderBrowserDialog extends StatefulWidget {
+class FolderBrowserDialog extends ConsumerStatefulWidget {
   const FolderBrowserDialog({
     super.key,
     this.initialPath = '/storage/emulated/0',
@@ -18,10 +18,11 @@ class FolderBrowserDialog extends StatefulWidget {
   final String initialPath;
 
   @override
-  State<FolderBrowserDialog> createState() => _FolderBrowserDialogState();
+  ConsumerState<FolderBrowserDialog> createState() =>
+      _FolderBrowserDialogState();
 }
 
-class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
+class _FolderBrowserDialogState extends ConsumerState<FolderBrowserDialog> {
   static const String _rootPath = '/storage/emulated/0';
 
   late String _currentPath;
@@ -38,6 +39,7 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
   }
 
   Future<void> _loadDir(String path) async {
+    final s = AppStrings.of(ref.read(settingsProvider).language);
     setState(() {
       _loading = true;
       _error = null;
@@ -47,7 +49,7 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
       final dir = Directory(path);
       if (!await dir.exists()) {
         setState(() {
-          _error = 'Klasör bulunamadı: $path';
+          _error = s.folderNotFound(path);
           _loading = false;
         });
         return;
@@ -87,7 +89,7 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Klasör okunamadı: $e';
+        _error = s.folderUnreadable(e);
         _loading = false;
       });
     }
@@ -103,11 +105,11 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
     final quickShortcuts = <({String label, String path})>[
-      (label: 'Dahili Depolama', path: _rootPath),
+      (label: s.internalStorage, path: _rootPath),
       (label: 'Download', path: '$_rootPath/Download'),
       (label: 'Movies', path: '$_rootPath/Movies'),
-      (label: 'RafTest', path: '$_rootPath/RafTest'),
     ];
 
     return Dialog(
@@ -119,7 +121,6 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
         height: MediaQuery.sizeOf(context).height * 0.78,
         child: Column(
           children: [
-            // Header
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
               child: Row(
@@ -136,9 +137,9 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Klasör Seç',
-                          style: TextStyle(
+                        Text(
+                          s.pickFolderTitle,
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
@@ -163,20 +164,22 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
               ),
             ),
 
-            // Quick shortcut chips
             SizedBox(
               height: 40,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 children: [
-                  for (final s in quickShortcuts)
-                    if (Directory(s.path).existsSync())
+                  for (final shortcut in quickShortcuts)
+                    if (Directory(shortcut.path).existsSync())
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
-                          label: Text(s.label, style: const TextStyle(fontSize: 12)),
-                          onPressed: () => _loadDir(s.path),
+                          label: Text(
+                            shortcut.label,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => _loadDir(shortcut.path),
                         ),
                       ),
                 ],
@@ -195,7 +198,7 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Bu klasörde $_videoCountHere video dosyası var',
+                      s.videosInFolder(_videoCountHere),
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTheme.accent,
@@ -208,7 +211,6 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
 
             const Divider(color: AppTheme.divider, height: 12),
 
-            // Directory List
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
@@ -224,10 +226,12 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
                           ),
                         )
                       : _subDirs.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text(
-                                'Alt klasör yok.',
-                                style: TextStyle(color: AppTheme.textSecondary),
+                                s.noSubfolders,
+                                style: const TextStyle(
+                                  color: AppTheme.textSecondary,
+                                ),
                               ),
                             )
                           : ListView.separated(
@@ -257,20 +261,19 @@ class _FolderBrowserDialogState extends State<FolderBrowserDialog> {
 
             const Divider(color: AppTheme.divider, height: 1),
 
-            // Footer Actions
             Padding(
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
                   TextButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('İptal'),
+                    child: Text(s.cancel),
                   ),
                   const Spacer(),
                   FilledButton.icon(
                     onPressed: () => Navigator.pop(context, _currentPath),
                     icon: const Icon(Icons.check, size: 18),
-                    label: const Text('Bu Klasörü Seç'),
+                    label: Text(s.selectThisFolder),
                   ),
                 ],
               ),

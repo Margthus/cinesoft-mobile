@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/network/tmdb_client.dart';
 import '../../core/storage/permission_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -34,17 +35,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     setState(() => _cacheBytes = bytes);
   }
 
-  Future<bool> _ensurePermission() async {
+  Future<bool> _ensurePermission(AppStrings s) async {
     if (await StoragePermissionService.hasStorageAccess()) return true;
     final granted = await StoragePermissionService.requestStorageAccess();
     if (!granted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text(
-            'Dosya erişimi gerekli. Ayarlardan "Tüm dosyalara erişim" iznini açın.',
-          ),
+          content: Text(s.permissionNeeded),
           action: SnackBarAction(
-            label: 'Ayarlar',
+            label: s.navSettings,
             onPressed: StoragePermissionService.openSettings,
           ),
         ),
@@ -53,8 +52,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return granted;
   }
 
-  Future<void> _pickAndAddFolder() async {
-    if (!await _ensurePermission()) return;
+  Future<void> _pickAndAddFolder(AppStrings s) async {
+    if (!await _ensurePermission(s)) return;
     if (!mounted) return;
     final path = await showDialog<String>(
       context: context,
@@ -65,14 +64,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ref.read(scanControllerProvider.notifier).scanAndSync();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Klasör eklendi ve taranıyor: $path')),
+          SnackBar(content: Text(s.folderAddedScanning(path))),
         );
       }
     }
   }
 
-  Future<void> _addManualFolderDialog() async {
-    if (!await _ensurePermission()) return;
+  Future<void> _addManualFolderDialog(AppStrings s) async {
+    if (!await _ensurePermission(s)) return;
     if (!mounted) return;
 
     final controller = TextEditingController(text: '/storage/emulated/0/Movies');
@@ -80,22 +79,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('Klasör Yolu Ekle'),
+        title: Text(s.addFolderPathTitle),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             hintText: '/storage/emulated/0/Movies',
-            labelText: 'Klasör yolu',
+            labelText: s.folderPathLabel,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('İptal'),
+            child: Text(s.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Ekle'),
+            child: Text(s.add),
           ),
         ],
       ),
@@ -111,8 +110,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           SnackBar(
             content: Text(
               exists
-                  ? 'Klasör eklendi ve taranıyor: $result'
-                  : 'Klasör eklendi (henüz diskte bulunamadı): $result',
+                  ? s.folderAddedScanning(result)
+                  : s.folderAddedNotFound(result),
             ),
           ),
         );
@@ -129,29 +128,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final s = AppStrings.of(settings.language);
     final db = ref.watch(appDatabaseProvider);
     final scanStatus = ref.watch(scanControllerProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Ayarlar')),
+      appBar: AppBar(title: Text(s.navSettings)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           // 1. Watched Folders
           _SectionCard(
-            title: 'Taranan Klasörler',
+            title: s.watchedFolders,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  tooltip: 'Elle yol ekle',
+                  tooltip: s.addManualPathTooltip,
                   icon: const Icon(Icons.edit_note),
-                  onPressed: _addManualFolderDialog,
+                  onPressed: () => _addManualFolderDialog(s),
                 ),
                 FilledButton.icon(
-                  onPressed: _pickAndAddFolder,
+                  onPressed: () => _pickAndAddFolder(s),
                   icon: const Icon(Icons.create_new_folder, size: 18),
-                  label: const Text('Ekle'),
+                  label: Text(s.add),
                 ),
               ],
             ),
@@ -160,11 +160,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               builder: (context, snapshot) {
                 final folders = snapshot.data ?? [];
                 if (folders.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'Henüz klasör eklenmedi. Film/dizi klasörlerinizi ekleyin.',
-                      style: TextStyle(color: AppTheme.textSecondary),
+                      s.noFoldersYet,
+                      style: const TextStyle(color: AppTheme.textSecondary),
                     ),
                   );
                 }
@@ -188,7 +188,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             Icons.delete_outline,
                             color: AppTheme.danger,
                           ),
-                          onPressed: () => db.removeFolder(f.id),
+                          onPressed: () async {
+                            await db.removeFolder(f.id);
+                            ref
+                                .read(scanControllerProvider.notifier)
+                                .scanAndSync();
+                          },
                         ),
                       ),
                     const SizedBox(height: 8),
@@ -210,7 +215,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         label: Text(
                           scanStatus.isBusy
                               ? scanStatus.stage
-                              : 'Kütüphaneyi Şimdi Tara',
+                              : s.scanLibraryNow,
                         ),
                       ),
                     ),
@@ -223,13 +228,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // 2. Appearance
           _SectionCard(
-            title: 'Görünüm',
+            title: s.appearance,
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Kaldığın Yerden Devam Et'),
-              subtitle: const Text(
-                'Ana sayfada yarım kalan içerikler şeridini göster.',
-                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+              title: Text(s.continueWatching),
+              subtitle: Text(
+                s.continueWatchingDesc,
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 12,
+                ),
               ),
               value: settings.showContinueWatching,
               onChanged: (val) => ref
@@ -239,14 +247,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 3. Language Settings
+          // 3. Language Settings (5 languages + auto TMDB translation sync)
           _SectionCard(
-            title: 'Metadata Dili',
+            title: s.languageSection,
             child: Column(
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: settings.language,
-                  decoration: const InputDecoration(labelText: 'Varsayılan Dil'),
+                  decoration: InputDecoration(labelText: s.appAndMetadataLang),
                   items: AppConstants.supportedLanguages.entries
                       .map(
                         (e) => DropdownMenuItem(
@@ -255,18 +263,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       )
                       .toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      ref.read(settingsProvider.notifier).setLanguage(val);
+                  onChanged: (val) async {
+                    if (val != null && val != settings.language) {
+                      await ref
+                          .read(settingsProvider.notifier)
+                          .setLanguage(val);
+                      ref
+                          .read(scanControllerProvider.notifier)
+                          .syncLanguage(val);
                     }
                   },
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: settings.fallbackLanguage,
-                  decoration: const InputDecoration(
-                    labelText: 'Yedek (Fallback) Dil',
-                  ),
+                  decoration: InputDecoration(labelText: s.fallbackLang),
                   items: AppConstants.supportedLanguages.entries
                       .map(
                         (e) => DropdownMenuItem(
@@ -290,14 +301,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // 4. Image Cache Management
           _SectionCard(
-            title: 'Çevrimdışı Görsel Önbelleği',
+            title: s.offlineImageCache,
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.image_outlined, color: AppTheme.accent),
-              title: Text('Kullanılan Alan: ${_formatBytes(_cacheBytes)}'),
-              subtitle: const Text(
-                'Posterler, backdrop ve oyuncu fotoğrafları çevrimdışı açılış için yerel saklanır.',
-                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+              title: Text(s.usedSpace(_formatBytes(_cacheBytes))),
+              subtitle: Text(
+                s.offlineImageCacheDesc,
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 12,
+                ),
               ),
               trailing: TextButton(
                 onPressed: () async {
@@ -305,15 +319,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   await _refreshCacheSize();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Görsel önbelleği temizlendi.'),
-                      ),
+                      SnackBar(content: Text(s.cacheCleared)),
                     );
                   }
                 },
-                child: const Text(
-                  'Temizle',
-                  style: TextStyle(color: AppTheme.danger),
+                child: Text(
+                  s.clear,
+                  style: const TextStyle(color: AppTheme.danger),
                 ),
               ),
             ),

@@ -47,54 +47,60 @@ class AppConstants {
     '.vtt',
   };
 
-  /// Supported metadata languages shown in Settings & Details.
+  /// The 5 fully localized app & metadata languages.
   static const Map<String, String> supportedLanguages = {
     'tr-TR': 'Türkçe',
     'en-US': 'English',
+    'es-ES': 'Español',
     'de-DE': 'Deutsch',
     'fr-FR': 'Français',
-    'es-ES': 'Español',
-    'ja-JP': '日本語',
-    'ko-KR': '한국어',
-    'ru-RU': 'Русский',
-    'it-IT': 'Italiano',
   };
 
-  /// Standard TMDB Movie & TV Genre IDs with Turkish & English labels.
-  static const Map<int, ({String tr, String en})> genreLabels = {
-    28: (tr: 'Aksiyon', en: 'Action'),
-    12: (tr: 'Macera', en: 'Adventure'),
-    16: (tr: 'Animasyon', en: 'Animation'),
-    35: (tr: 'Komedi', en: 'Comedy'),
-    80: (tr: 'Suç', en: 'Crime'),
-    99: (tr: 'Belgesel', en: 'Documentary'),
-    18: (tr: 'Dram', en: 'Drama'),
-    10751: (tr: 'Aile', en: 'Family'),
-    14: (tr: 'Fantastik', en: 'Fantasy'),
-    36: (tr: 'Tarih', en: 'History'),
-    27: (tr: 'Korku', en: 'Horror'),
-    10402: (tr: 'Müzik', en: 'Music'),
-    9648: (tr: 'Gizem', en: 'Mystery'),
-    10749: (tr: 'Romantik', en: 'Romance'),
-    878: (tr: 'Bilim Kurgu', en: 'Sci-Fi'),
-    10770: (tr: 'TV Filmi', en: 'TV Movie'),
-    53: (tr: 'Gerilim', en: 'Thriller'),
-    10752: (tr: 'Savaş', en: 'War'),
-    37: (tr: 'Vahşi Batı', en: 'Western'),
-    // TV-specific TMDB genres
-    10759: (tr: 'Aksiyon & Macera', en: 'Action & Adventure'),
-    10762: (tr: 'Çocuk', en: 'Kids'),
-    10763: (tr: 'Haber', en: 'News'),
-    10764: (tr: 'Reality', en: 'Reality'),
-    10765: (tr: 'Bilim Kurgu & Fantazi', en: 'Sci-Fi & Fantasy'),
-    10766: (tr: 'Pembe Dizi', en: 'Soap'),
-    10767: (tr: 'Talk Show', en: 'Talk'),
-    10768: (tr: 'Savaş & Politik', en: 'War & Politics'),
+  /// Resolves the device's system language code to one of the 5 supported languages.
+  static String resolveDeviceLanguage(String? deviceLangCode) {
+    final lower = (deviceLangCode ?? '').toLowerCase();
+    if (lower.startsWith('tr')) return 'tr-TR';
+    if (lower.startsWith('es')) return 'es-ES';
+    if (lower.startsWith('de')) return 'de-DE';
+    if (lower.startsWith('fr')) return 'fr-FR';
+    return 'en-US';
+  }
+
+  /// Standard TMDB Movie & TV Genre IDs localized in all 5 supported languages.
+  static const Map<int, Map<String, String>> genreLabels = {
+    28: {'tr': 'Aksiyon', 'en': 'Action', 'es': 'Acción', 'de': 'Action', 'fr': 'Action'},
+    12: {'tr': 'Macera', 'en': 'Adventure', 'es': 'Aventura', 'de': 'Abenteuer', 'fr': 'Aventure'},
+    16: {'tr': 'Animasyon', 'en': 'Animation', 'es': 'Animación', 'de': 'Animation', 'fr': 'Animation'},
+    35: {'tr': 'Komedi', 'en': 'Comedy', 'es': 'Comedia', 'de': 'Komödie', 'fr': 'Comédie'},
+    80: {'tr': 'Suç', 'en': 'Crime', 'es': 'Crimen', 'de': 'Krimi', 'fr': 'Crime'},
+    99: {'tr': 'Belgesel', 'en': 'Documentary', 'es': 'Documental', 'de': 'Dokumentation', 'fr': 'Documentaire'},
+    18: {'tr': 'Dram', 'en': 'Drama', 'es': 'Drama', 'de': 'Drama', 'fr': 'Drame'},
+    10751: {'tr': 'Aile', 'en': 'Family', 'es': 'Familia', 'de': 'Familie', 'fr': 'Familial'},
+    14: {'tr': 'Fantastik', 'en': 'Fantasy', 'es': 'Fantasía', 'de': 'Fantasy', 'fr': 'Fantastique'},
+    36: {'tr': 'Tarih', 'en': 'History', 'es': 'Historia', 'de': 'Historie', 'fr': 'Histoire'},
+    27: {'tr': 'Korku', 'en': 'Horror', 'es': 'Terror', 'de': 'Horror', 'fr': 'Horreur'},
+    10402: {'tr': 'Müzik', 'en': 'Music', 'es': 'Música', 'de': 'Musik', 'fr': 'Musique'},
+    9648: {'tr': 'Gizem', 'en': 'Mystery', 'es': 'Misterio', 'de': 'Mystery', 'fr': 'Mystère'},
+    10749: {'tr': 'Romantik', 'en': 'Romance', 'es': 'Romance', 'de': 'Liebesfilm', 'fr': 'Romance'},
+    878: {'tr': 'Bilim Kurgu', 'en': 'Sci-Fi', 'es': 'Ciencia ficción', 'de': 'Sci-Fi', 'fr': 'Science-Fiction'},
+    10770: {'tr': 'TV Filmi', 'en': 'TV Movie', 'es': 'Película de TV', 'de': 'TV-Film', 'fr': 'Téléfilm'},
+    53: {'tr': 'Gerilim', 'en': 'Thriller', 'es': 'Suspense', 'de': 'Thriller', 'fr': 'Thriller'},
+    10752: {'tr': 'Savaş', 'en': 'War', 'es': 'Bélica', 'de': 'Kriegsfilm', 'fr': 'Guerre'},
+    37: {'tr': 'Vahşi Batı', 'en': 'Western', 'es': 'Western', 'de': 'Western', 'fr': 'Western'},
+    10759: {'tr': 'Aksiyon & Macera', 'en': 'Action & Adventure', 'es': 'Acción y Aventura', 'de': 'Action & Abenteuer', 'fr': 'Action & Aventure'},
+    10762: {'tr': 'Çocuk', 'en': 'Kids', 'es': 'Infantil', 'de': 'Kinder', 'fr': 'Enfants'},
+    10763: {'tr': 'Haber', 'en': 'News', 'es': 'Noticias', 'de': 'Nachrichten', 'fr': 'Actualités'},
+    10764: {'tr': 'Reality', 'en': 'Reality', 'es': 'Reality', 'de': 'Reality', 'fr': 'Télé-réalité'},
+    10765: {'tr': 'Bilim Kurgu & Fantazi', 'en': 'Sci-Fi & Fantasy', 'es': 'Sci-Fi y Fantasía', 'de': 'Sci-Fi & Fantasy', 'fr': 'Sci-Fi & Fantastique'},
+    10766: {'tr': 'Pembe Dizi', 'en': 'Soap', 'es': 'Telenovela', 'de': 'Soap', 'fr': 'Feuilleton'},
+    10767: {'tr': 'Talk Show', 'en': 'Talk', 'es': 'Talk Show', 'de': 'Talkshow', 'fr': 'Talk-show'},
+    10768: {'tr': 'Savaş & Politik', 'en': 'War & Politics', 'es': 'Guerra y Política', 'de': 'Krieg & Politik', 'fr': 'Guerre & Politique'},
   };
 
   static String genreName(int genreId, String langCode) {
-    final label = genreLabels[genreId];
-    if (label == null) return '#$genreId';
-    return langCode.startsWith('tr') ? label.tr : label.en;
+    final labels = genreLabels[genreId];
+    if (labels == null) return '#$genreId';
+    final short = langCode.split('-').first.toLowerCase();
+    return labels[short] ?? labels['en'] ?? '#$genreId';
   }
 }

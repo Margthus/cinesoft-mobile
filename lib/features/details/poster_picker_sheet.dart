@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/network/tmdb_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../scanner/scan_controller.dart';
@@ -50,8 +51,9 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = AppStrings.of(ref.read(settingsProvider).language);
       setState(() {
-        _error = 'Afişler yüklenemedi: $e';
+        _error = s.postersLoadFailed(e);
         _loading = false;
       });
     }
@@ -70,6 +72,7 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
     return DraggableScrollableSheet(
       initialChildSize: 0.82,
       minChildSize: 0.5,
@@ -97,10 +100,10 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
                 children: [
                   const Icon(Icons.image_outlined, color: AppTheme.accent),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Afiş Seç',
-                      style: TextStyle(
+                      s.pickPosterTitle,
+                      style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
@@ -108,7 +111,7 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
                   ),
                   if (_posters.isNotEmpty)
                     Text(
-                      '${_posters.length} afiş',
+                      s.postersCount(_posters.length),
                       style: const TextStyle(
                         color: AppTheme.textSecondary,
                         fontSize: 12,
@@ -118,14 +121,14 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
               ),
               const SizedBox(height: 12),
               if (_applying)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircularProgressIndicator(),
-                        SizedBox(height: 12),
-                        Text('Seçilen afiş indiriliyor...'),
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(s.downloadingPoster),
                       ],
                     ),
                   ),
@@ -137,11 +140,11 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
               else if (_error != null)
                 Expanded(child: Center(child: Text(_error!)))
               else if (_posters.isEmpty)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Text(
-                      'Alternatif afiş bulunamadı.',
-                      style: TextStyle(color: AppTheme.textSecondary),
+                      s.noPostersFound,
+                      style: const TextStyle(color: AppTheme.textSecondary),
                     ),
                   ),
                 )
@@ -162,7 +165,7 @@ class _PosterPickerSheetState extends ConsumerState<PosterPickerSheet> {
                       final thumbUrl =
                           '${AppConstants.tmdbImageBaseUrl}/w342${p.filePath}';
                       final badge = (p.langCode == null || p.langCode!.isEmpty)
-                          ? 'Yazısız'
+                          ? s.textlessPoster
                           : p.langCode!.toUpperCase();
 
                       return InkWell(

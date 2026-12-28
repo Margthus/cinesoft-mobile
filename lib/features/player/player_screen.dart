@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/subtitle_finder.dart';
 import '../settings/settings_provider.dart';
@@ -33,16 +34,30 @@ class PlaybackItem {
 }
 
 enum _AspectMode {
-  fit('Sığdır', BoxFit.contain, null),
-  crop('Doldur', BoxFit.cover, null),
-  fill('Esnet', BoxFit.fill, null),
-  ratio169('16:9', BoxFit.contain, 16 / 9),
-  ratio43('4:3', BoxFit.contain, 4 / 3);
+  fit(BoxFit.contain, null),
+  crop(BoxFit.cover, null),
+  fill(BoxFit.fill, null),
+  ratio169(BoxFit.contain, 16 / 9),
+  ratio43(BoxFit.contain, 4 / 3);
 
-  const _AspectMode(this.label, this.boxFit, this.aspectRatio);
-  final String label;
+  const _AspectMode(this.boxFit, this.aspectRatio);
   final BoxFit boxFit;
   final double? aspectRatio;
+
+  String label(AppStrings s) {
+    switch (this) {
+      case _AspectMode.fit:
+        return s.aspectFit;
+      case _AspectMode.crop:
+        return s.aspectCrop;
+      case _AspectMode.fill:
+        return s.aspectFill;
+      case _AspectMode.ratio169:
+        return '16:9';
+      case _AspectMode.ratio43:
+        return '4:3';
+    }
+  }
 }
 
 enum _ActiveGesture { none, brightness, volume, seek }
@@ -67,11 +82,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   static const _kSubBottomPad = 'player.subtitleBottomPad';
   static const _kSubColorIdx = 'player.subtitleColorIdx';
 
-  static const _subColors = <({String name, Color color})>[
-    (name: 'Beyaz', color: Colors.white),
-    (name: 'Sarı', color: Color(0xFFFFE066)),
-    (name: 'Turkuaz', color: Color(0xFF7DD3FC)),
+  static const _subColorValues = <Color>[
+    Colors.white,
+    Color(0xFFFFE066),
+    Color(0xFF7DD3FC),
   ];
+
+  AppStrings get _s => AppStrings.of(ref.read(settingsProvider).language);
+
+  String _subColorName(int idx, AppStrings s) {
+    switch (idx) {
+      case 1:
+        return s.colorYellow;
+      case 2:
+        return s.colorCyan;
+      default:
+        return s.colorWhite;
+    }
+  }
 
   late final Player _player;
   late final VideoController _controller;
@@ -131,7 +159,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _subtitleFontSize = prefs.getDouble(_kSubSize) ?? 34.0;
     _subtitleBottomPadding = prefs.getDouble(_kSubBottomPad) ?? 32.0;
     _subtitleColorIndex =
-        (prefs.getInt(_kSubColorIdx) ?? 0).clamp(0, _subColors.length - 1);
+        (prefs.getInt(_kSubColorIdx) ?? 0).clamp(0, _subColorValues.length - 1);
 
     _player = Player(
       configuration: const PlayerConfiguration(
@@ -194,12 +222,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ]);
-      _flashQuick('Yatay Mod');
+      _flashQuick(_s.landscapeMode);
     } else {
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
       ]);
-      _flashQuick('Dikey Mod');
+      _flashQuick(_s.portraitMode);
     }
     if (mounted) setState(() {});
     _restartHideTimer();
@@ -313,7 +341,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (!await file.exists()) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Dosya bulunamadı: ${_currentItem.filePath}')),
+          SnackBar(content: Text(_s.fileNotFound(_currentItem.filePath))),
         );
       }
       return;
@@ -404,11 +432,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _sleepTimer?.cancel();
     if (minutes == null) {
       setState(() => _sleepMinutesRemaining = null);
-      _flashQuick('Uyku zamanlayıcı kapalı');
+      _flashQuick(_s.sleepTimerOff);
       return;
     }
     setState(() => _sleepMinutesRemaining = minutes);
-    _flashQuick('Uyku zamanlayıcı: $minutes dk');
+    _flashQuick(_s.sleepTimerSet(minutes));
     _sleepTimer = Timer.periodic(const Duration(minutes: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -463,7 +491,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     const modes = _AspectMode.values;
     final next = modes[(modes.indexOf(_aspectMode) + 1) % modes.length];
     setState(() => _aspectMode = next);
-    _flashQuick('Oran: ${next.label}');
+    _flashQuick(_s.aspectFeedback(next.label(_s)));
     _restartHideTimer();
   }
 
@@ -472,12 +500,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final nextIdx = (speeds.indexOf(_playbackSpeed) + 1) % speeds.length;
     setState(() => _playbackSpeed = speeds[nextIdx]);
     _player.setRate(_playbackSpeed);
-    _flashQuick('Hız: ${_playbackSpeed}x');
+    _flashQuick(_s.speedFeedback(_playbackSpeed));
     _restartHideTimer();
   }
 
   void _showPlaylistSheet() {
     _hideTimer?.cancel();
+    final s = _s;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -490,15 +519,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Padding(
-                padding: EdgeInsets.all(16),
+              Padding(
+                padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    Icon(Icons.playlist_play, color: AppTheme.accent),
-                    SizedBox(width: 8),
+                    const Icon(Icons.playlist_play, color: AppTheme.accent),
+                    const SizedBox(width: 8),
                     Text(
-                      'Bölümler',
-                      style: TextStyle(
+                      s.episodes,
+                      style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
@@ -544,6 +573,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   void _showPlayerSettingsSheet() {
     _hideTimer?.cancel();
+    final s = _s;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -559,9 +589,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text(
-                        'Oynatıcı Ayarları',
-                        style: TextStyle(
+                      Text(
+                        s.playerSettings,
+                        style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
                         ),
@@ -569,9 +599,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       const SizedBox(height: 14),
 
                       // Playback Speed
-                      const Text(
-                        'Oynatma Hızı',
-                        style: TextStyle(
+                      Text(
+                        s.playbackSpeed,
+                        style: const TextStyle(
                           color: AppTheme.accent,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -606,9 +636,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       const SizedBox(height: 16),
 
                       // Aspect Ratio
-                      const Text(
-                        'Ekran Oranı',
-                        style: TextStyle(
+                      Text(
+                        s.aspectRatio,
+                        style: const TextStyle(
                           color: AppTheme.accent,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -621,7 +651,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         children: [
                           for (final mode in _AspectMode.values)
                             ChoiceChip(
-                              label: Text(mode.label),
+                              label: Text(mode.label(s)),
                               selected: _aspectMode == mode,
                               onSelected: (_) {
                                 setState(() => _aspectMode = mode);
@@ -634,9 +664,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       const SizedBox(height: 16),
 
                       // Sleep Timer
-                      const Text(
-                        'Uyku Zamanlayıcısı',
-                        style: TextStyle(
+                      Text(
+                        s.sleepTimer,
+                        style: const TextStyle(
                           color: AppTheme.accent,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -648,7 +678,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         runSpacing: 6,
                         children: [
                           ChoiceChip(
-                            label: const Text('Kapalı'),
+                            label: Text(s.off),
                             selected: _sleepMinutesRemaining == null,
                             onSelected: (_) {
                               _setSleepTimer(null);
@@ -657,7 +687,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                           for (final min in const [15, 30, 45, 60])
                             ChoiceChip(
-                              label: Text('$min dk'),
+                              label: Text('$min ${s.minutesShort}'),
                               selected: _sleepMinutesRemaining == min,
                               onSelected: (_) {
                                 _setSleepTimer(min);
@@ -673,10 +703,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Donanım Hızlandırma (HW+)'),
-                        subtitle: const Text(
-                          'Takılma olursa kapatıp yazılım çözücüye (SW) geçin.',
-                          style: TextStyle(
+                        title: Text(s.hwDecodeTitle),
+                        subtitle: Text(
+                          s.hwDecodeDesc,
+                          style: const TextStyle(
                             color: AppTheme.textSecondary,
                             fontSize: 12,
                           ),
@@ -691,10 +721,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Stereo Downmix (5.1 → 2.0)'),
-                        subtitle: const Text(
-                          'Çok kanallı MKV filmlerde diyalog sesini netleştirir.',
-                          style: TextStyle(
+                        title: Text(s.stereoDownmixTitle),
+                        subtitle: Text(
+                          s.stereoDownmixDesc,
+                          style: const TextStyle(
                             color: AppTheme.textSecondary,
                             fontSize: 12,
                           ),
@@ -768,6 +798,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       }
     }
 
+    final s = _s;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -790,9 +821,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text(
-                          'Ses ve Altyazı',
-                          style: TextStyle(
+                        Text(
+                          s.audioAndSubtitles,
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
                           ),
@@ -800,19 +831,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         const SizedBox(height: 12),
 
                         // Audio Tracks
-                        const Text(
-                          'Ses Parçası',
-                          style: TextStyle(
+                        Text(
+                          s.audioTrack,
+                          style: const TextStyle(
                             color: AppTheme.accent,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         if (audioTracks.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 6),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Text(
-                              'Varsayılan ses parçası',
-                              style: TextStyle(color: AppTheme.textSecondary),
+                              s.defaultAudioTrack,
+                              style: const TextStyle(
+                                color: AppTheme.textSecondary,
+                              ),
                             ),
                           )
                         else
@@ -829,7 +862,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               title: Text(
                                 track.title ??
                                     track.language ??
-                                    'Ses #${track.id}',
+                                    s.audioTrackNumber(track.id),
                               ),
                               onTap: () {
                                 _player.setAudioTrack(track);
@@ -840,9 +873,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         const Divider(color: AppTheme.divider, height: 22),
 
                         // Subtitles
-                        const Text(
-                          'Altyazı',
-                          style: TextStyle(
+                        Text(
+                          s.subtitle,
+                          style: const TextStyle(
                             color: AppTheme.accent,
                             fontWeight: FontWeight.w600,
                           ),
@@ -856,7 +889,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 : Icons.radio_button_off,
                             color: AppTheme.accent,
                           ),
-                          title: const Text('Kapalı'),
+                          title: Text(s.off),
                           onTap: () {
                             _player.setSubtitleTrack(SubtitleTrack.no());
                             setState(() => _activeExternalSubPath = null);
@@ -873,7 +906,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   : Icons.radio_button_off,
                               color: AppTheme.accent,
                             ),
-                            title: Text('${ext.label} (Harici)'),
+                            title: Text(s.externalSubLabel(ext.label)),
                             onTap: () async {
                               await _selectExternalSubtitle(ext);
                               if (ctx.mounted) Navigator.pop(ctx);
@@ -893,7 +926,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             title: Text(
                               track.title ??
                                   track.language ??
-                                  'Gömülü Altyazı #${track.id}',
+                                  s.embeddedSubLabel(track.id),
                             ),
                             onTap: () {
                               _player.setSubtitleTrack(track);
@@ -905,9 +938,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         const Divider(color: AppTheme.divider, height: 22),
 
                         // Subtitle Appearance & Sync
-                        const Text(
-                          'Altyazı Görünümü & Senkron',
-                          style: TextStyle(
+                        Text(
+                          s.subStyleAndSync,
+                          style: const TextStyle(
                             color: AppTheme.accent,
                             fontWeight: FontWeight.w600,
                           ),
@@ -915,7 +948,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            const Text('Gecikme:'),
+                            Text(s.delay),
                             const Spacer(),
                             IconButton(
                               icon: const Icon(Icons.remove_circle_outline),
@@ -942,7 +975,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           children: [
                             SizedBox(
                               width: 82,
-                              child: Text('Boyut (${_subtitleFontSize.round()})'),
+                              child: Text(s.sizeLabel(_subtitleFontSize.round())),
                             ),
                             Expanded(
                               child: Slider(
@@ -964,7 +997,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             SizedBox(
                               width: 82,
                               child: Text(
-                                'Konum (${_subtitleBottomPadding.round()})',
+                                s.positionLabel(_subtitleBottomPadding.round()),
                               ),
                             ),
                             Expanded(
@@ -984,13 +1017,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         ),
                         Row(
                           children: [
-                            const Text('Renk:'),
+                            Text(s.color),
                             const SizedBox(width: 12),
-                            for (var i = 0; i < _subColors.length; i++)
+                            for (var i = 0; i < _subColorValues.length; i++)
                               Padding(
                                 padding: const EdgeInsets.only(right: 8),
                                 child: ChoiceChip(
-                                  label: Text(_subColors[i].name),
+                                  label: Text(_subColorName(i, s)),
                                   selected: _subtitleColorIndex == i,
                                   onSelected: (_) {
                                     setState(() => _subtitleColorIndex = i);
@@ -1042,8 +1075,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
     final screenSize = MediaQuery.sizeOf(context);
-    final subColor = _subColors[_subtitleColorIndex].color;
+    final subColor = _subColorValues[_subtitleColorIndex];
 
     Widget videoWidget = Video(
       controller: _controller,
@@ -1355,7 +1389,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              '🌙 ${_sleepMinutesRemaining}dk',
+                              '🌙 $_sleepMinutesRemaining${s.minutesShort}',
                               style: const TextStyle(
                                 color: AppTheme.accent,
                                 fontSize: 11,
@@ -1365,7 +1399,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                         if (widget.queue.length > 1)
                           IconButton(
-                            tooltip: 'Bölümler',
+                            tooltip: s.episodes,
                             icon: const Icon(
                               Icons.playlist_play,
                               color: Colors.white,
@@ -1373,7 +1407,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             onPressed: _showPlaylistSheet,
                           ),
                         IconButton(
-                          tooltip: 'Ekranı Döndür',
+                          tooltip: s.rotateScreen,
                           icon: const Icon(
                             Icons.screen_rotation,
                             color: Colors.white,
@@ -1382,7 +1416,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: _toggleOrientation,
                         ),
                         IconButton(
-                          tooltip: 'Ekranı Kilitle',
+                          tooltip: s.lockScreen,
                           icon: const Icon(
                             Icons.lock_outline,
                             color: Colors.white,
@@ -1390,7 +1424,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: () => setState(() => _isLocked = true),
                         ),
                         IconButton(
-                          tooltip: 'Ses ve Altyazı',
+                          tooltip: s.audioAndSubtitles,
                           icon: const Icon(
                             Icons.subtitles_outlined,
                             color: Colors.white,
@@ -1398,7 +1432,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: _showTracksSheet,
                         ),
                         IconButton(
-                          tooltip: 'Oynatıcı Ayarları',
+                          tooltip: s.playerSettings,
                           icon: const Icon(Icons.tune, color: Colors.white),
                           onPressed: _showPlayerSettingsSheet,
                         ),
@@ -1590,7 +1624,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 color: Colors.white70,
                               ),
                               label: Text(
-                                _aspectMode.label,
+                                _aspectMode.label(s),
                                 style: const TextStyle(color: Colors.white),
                               ),
                             ),
@@ -1600,7 +1634,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 onPressed: () =>
                                     _playEpisodeAt(_currentIndex + 1),
                                 icon: const Icon(Icons.skip_next, size: 18),
-                                label: const Text('Sonraki Bölüm'),
+                                label: Text(s.nextEpisode),
                               ),
                           ],
                         ),

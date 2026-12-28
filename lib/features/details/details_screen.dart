@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../player/player_screen.dart';
 import '../scanner/scan_controller.dart';
@@ -65,12 +66,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
       if (mounted) {
         setState(() => _fetchingLang = false);
         if (!ok) {
+          final s = AppStrings.of(ref.read(settingsProvider).language);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Çevrimdışı: bu dil henüz indirilmemiş, mevcut dil gösteriliyor.',
-              ),
-            ),
+            SnackBar(content: Text(s.offlineLangFallback)),
           );
         }
       }
@@ -94,8 +92,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     if (updated == true) {
       await _loadDetail();
       if (mounted) {
+        final s = AppStrings.of(ref.read(settingsProvider).language);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Eşleşme güncellendi.')),
+          SnackBar(content: Text(s.matchUpdated)),
         );
       }
     }
@@ -103,12 +102,11 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
 
   Future<void> _openPosterPicker() async {
     final detail = _detail;
+    final s = AppStrings.of(ref.read(settingsProvider).language);
     if (detail == null || detail.media.item.tmdbId == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Önce içeriği TMDB ile eşleştirmeniz gerekiyor.'),
-          ),
+          SnackBar(content: Text(s.matchFirstForPoster)),
         );
       }
       return;
@@ -128,7 +126,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
       await _loadDetail();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Afiş güncellendi.')),
+          SnackBar(content: Text(s.posterUpdated)),
         );
       }
     }
@@ -203,6 +201,8 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
+
     if (_loading) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -213,7 +213,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     if (detail == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('Kayıt bulunamadı.')),
+        body: Center(child: Text(s.notFound)),
       );
     }
 
@@ -233,7 +233,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
             backgroundColor: AppTheme.background,
             actions: [
               IconButton(
-                tooltip: 'Yanlış Eşleşti / Değiştir',
+                tooltip: s.rematchTooltip,
                 icon: const Icon(Icons.find_replace),
                 onPressed: _openRematch,
               ),
@@ -328,7 +328,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                 if (item.year != null)
                                   _MetaPill(label: '${item.year}'),
                                 if (item.runtime != null && item.runtime! > 0)
-                                  _MetaPill(label: '${item.runtime} dk'),
+                                  _MetaPill(
+                                    label: '${item.runtime} ${s.minutesShort}',
+                                  ),
                                 if (item.rating != null && item.rating! > 0)
                                   _MetaPill(
                                     label:
@@ -336,19 +338,21 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                     highlight: true,
                                   ),
                                 _MetaPill(
-                                  label: item.type == 'series' ? 'Dizi' : 'Film',
+                                  label: item.type == 'series'
+                                      ? s.series
+                                      : s.movie,
                                 ),
                               ],
                             ),
                             const SizedBox(height: 10),
-                            // Language Selector + Rematch
+                            // Language Selector + Poster Picker
                             Wrap(
                               spacing: 8,
                               runSpacing: 6,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 PopupMenuButton<String>(
-                                  tooltip: 'Dil Değiştir',
+                                  tooltip: s.changeLanguage,
                                   onSelected: _switchLanguage,
                                   itemBuilder: (_) => AppConstants
                                       .supportedLanguages.entries
@@ -396,7 +400,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                     Icons.image_outlined,
                                     size: 15,
                                   ),
-                                  label: const Text('Posteri Değiş'),
+                                  label: Text(s.changePoster),
                                   onPressed: _openPosterPicker,
                                 ),
                               ],
@@ -419,8 +423,8 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                         icon: const Icon(Icons.play_arrow, size: 24),
                         label: Text(
                           item.progressMs > 3000 && !item.isCompleted
-                              ? 'Kaldığın Yerden Devam Et'
-                              : 'Oynat',
+                              ? s.continueWatching
+                              : s.play,
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
@@ -437,9 +441,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                         onPressed: () =>
                             _playSeriesFromEpisode(_selectedSeasonIndex, 0),
                         icon: const Icon(Icons.play_arrow, size: 24),
-                        label: const Text(
-                          'İzlemeye Başla',
-                          style: TextStyle(
+                        label: Text(
+                          s.startWatching,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                           ),
@@ -484,9 +488,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                   // Overview
                   if (detail.media.overview.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    const Text(
-                      'Özet',
-                      style: TextStyle(
+                    Text(
+                      s.overview,
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -505,9 +509,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                   // Seasons & Episodes (for Series)
                   if (item.type == 'series' && detail.seasons.isNotEmpty) ...[
                     const SizedBox(height: 22),
-                    const Text(
-                      'Bölümler',
-                      style: TextStyle(
+                    Text(
+                      s.episodes,
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -546,9 +550,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                   // Cast & Crew
                   if (detail.credits.isNotEmpty) ...[
                     const SizedBox(height: 22),
-                    const Text(
-                      'Oyuncular ve Ekip',
-                      style: TextStyle(
+                    Text(
+                      s.castAndCrew,
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),

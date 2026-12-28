@@ -210,6 +210,61 @@ class MetadataSyncService {
     return ok;
   }
 
+  /// Fetches missing translations for [langCode] across all matched items in the library.
+  Future<int> syncMissingTranslationsForLanguage(
+    String langCode, {
+    MetadataProgressCallback? onProgress,
+  }) async {
+    if (!await _hasNetwork()) return 0;
+
+    final matchedItems = await (_db.select(_db.mediaItems)
+          ..where((t) => t.tmdbId.isNotNull()))
+        .get();
+    if (matchedItems.isEmpty) return 0;
+
+    final existingLangRows = await (_db.select(_db.mediaTranslations)
+          ..where((t) => t.langCode.equals(langCode)))
+        .get();
+    final alreadyHas = existingLangRows.map((e) => e.mediaId).toSet();
+
+    final missing =
+        matchedItems.where((m) => !alreadyHas.contains(m.id)).toList();
+    if (missing.isEmpty) return 0;
+
+    final queue = Queue<MediaItem>.from(missing);
+    final total = missing.length;
+    var completed = 0;
+    var updated = 0;
+    var aborted = false;
+
+    const concurrency = 2;
+    final workers = List.generate(concurrency, (_) async {
+      while (queue.isNotEmpty && !aborted) {
+        if (!await _hasNetwork()) {
+          aborted = true;
+          break;
+        }
+        final item = queue.removeFirst();
+        onProgress?.call(completed, total, item.parsedTitle);
+        try {
+          final ok = await fetchLanguageForMedia(
+            mediaId: item.id,
+            langCode: langCode,
+          );
+          if (ok) updated++;
+        } on NetworkUnreachableException {
+          aborted = true;
+          break;
+        }
+        completed++;
+        onProgress?.call(completed, total, item.parsedTitle);
+      }
+    });
+
+    await Future.wait(workers);
+    return updated;
+  }
+
   /// Fetches and caches a specific language translation on demand (e.g. from Details language picker).
   Future<bool> fetchLanguageForMedia({
     required int mediaId,

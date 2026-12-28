@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -58,10 +60,24 @@ class SettingsNotifier extends Notifier<AppSettings> {
   @override
   AppSettings build() {
     final prefs = ref.watch(sharedPreferencesProvider);
+    final savedLang = prefs.getString(_kLanguage);
+    final deviceLang = AppConstants.resolveDeviceLanguage(
+      PlatformDispatcher.instance.locale.languageCode,
+    );
+    final effectiveLang =
+        (savedLang != null && AppConstants.supportedLanguages.containsKey(savedLang))
+            ? savedLang
+            : deviceLang;
+
+    final savedFallback = prefs.getString(_kFallbackLanguage);
+    final effectiveFallback = (savedFallback != null &&
+            AppConstants.supportedLanguages.containsKey(savedFallback))
+        ? savedFallback
+        : AppConstants.fallbackLanguage;
+
     return AppSettings(
-      language: prefs.getString(_kLanguage) ?? AppConstants.defaultLanguage,
-      fallbackLanguage:
-          prefs.getString(_kFallbackLanguage) ?? AppConstants.fallbackLanguage,
+      language: effectiveLang,
+      fallbackLanguage: effectiveFallback,
       proxyUrl: prefs.getString(_kProxyUrl) ?? AppConstants.defaultProxyUrl,
       proxyAppKey: prefs.getString(_kProxyAppKey) ?? '',
       tmdbBearerToken: prefs.getString(_kTmdbToken) ?? '',

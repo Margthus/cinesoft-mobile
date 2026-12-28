@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/network/tmdb_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../scanner/scan_controller.dart';
@@ -69,8 +70,9 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = AppStrings.of(ref.read(settingsProvider).language);
       setState(() {
-        _error = 'Arama başarısız: $e';
+        _error = s.searchFailed(e);
         _loading = false;
       });
     }
@@ -90,6 +92,7 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(ref.watch(settingsProvider).language);
     return DraggableScrollableSheet(
       initialChildSize: 0.85,
       minChildSize: 0.5,
@@ -113,9 +116,9 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Eşleşmeyi Değiştir (TMDB)',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              Text(
+                s.rematchTitle,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
               Row(
@@ -126,7 +129,7 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _performSearch(),
                       decoration: InputDecoration(
-                        hintText: 'Film veya dizi adı ara...',
+                        hintText: s.rematchSearchHint,
                         prefixIcon: const Icon(Icons.search),
                         suffixIcon: IconButton(
                           icon: const Icon(Icons.send),
@@ -140,10 +143,10 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  for (final entry in const [
-                    ('movie', 'Film'),
-                    ('series', 'Dizi'),
-                    ('all', 'Tümü'),
+                  for (final entry in [
+                    ('movie', s.movie),
+                    ('series', s.series),
+                    ('all', s.all),
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -160,14 +163,14 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
               ),
               const SizedBox(height: 10),
               if (_applying)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircularProgressIndicator(),
-                        SizedBox(height: 12),
-                        Text('Yeni metadata ve görseller indiriliyor...'),
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(s.downloadingNewMetadata),
                       ],
                     ),
                   ),
@@ -179,11 +182,11 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
               else if (_error != null)
                 Expanded(child: Center(child: Text(_error!)))
               else if (_results.isEmpty)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Text(
-                      'Sonuç bulunamadı.',
-                      style: TextStyle(color: AppTheme.textSecondary),
+                      s.noResults,
+                      style: const TextStyle(color: AppTheme.textSecondary),
                     ),
                   ),
                 )
@@ -225,7 +228,7 @@ class _RematchSheetState extends ConsumerState<RematchSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${r.type == 'series' ? 'Dizi' : 'Film'}'
+                              '${r.type == 'series' ? s.series : s.movie}'
                               '${r.year != null ? ' • ${r.year}' : ''}'
                               '${r.voteAverage != null ? ' • ★ ${r.voteAverage!.toStringAsFixed(1)}' : ''}',
                               style: const TextStyle(

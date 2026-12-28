@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../l10n/app_strings.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
@@ -458,7 +459,7 @@ class AppDatabase extends _$AppDatabase {
                 episode: ep,
                 name: eTr?.name.isNotEmpty == true
                     ? eTr!.name
-                    : 'Bölüm ${ep.episodeNumber}',
+                    : AppStrings.of(preferredLang).episodeLabel(ep.episodeNumber),
                 overview: eTr?.overview ?? '',
               ),
             );
@@ -488,7 +489,9 @@ class AppDatabase extends _$AppDatabase {
                   posterLocalPath: null,
                   airDate: null,
                 ),
-            name: sTr?.name.isNotEmpty == true ? sTr!.name : '$sNum. Sezon',
+            name: sTr?.name.isNotEmpty == true
+                ? sTr!.name
+                : AppStrings.of(preferredLang).seasonLabel(sNum),
             overview: sTr?.overview ?? '',
             episodes: epsBySeasonNum[sNum] ?? const [],
           ),

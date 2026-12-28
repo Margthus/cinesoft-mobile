@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../details/details_screen.dart';
 import '../scanner/scan_controller.dart';
@@ -63,16 +64,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     }
   }
 
-  String _sortLabel(_LibrarySort sort) {
+  String _sortLabel(_LibrarySort sort, AppStrings s) {
     switch (sort) {
       case _LibrarySort.recent:
-        return 'Son Eklenen';
+        return s.sortRecent;
       case _LibrarySort.rating:
-        return 'TMDB Puanı';
+        return s.sortRating;
       case _LibrarySort.year:
-        return 'Yıl';
+        return s.sortYear;
       case _LibrarySort.title:
-        return 'İsim (A–Z)';
+        return s.sortTitle;
     }
   }
 
@@ -80,6 +81,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
     final settings = ref.watch(settingsProvider);
+    final s = AppStrings.of(settings.language);
     final scanStatus = ref.watch(scanControllerProvider);
 
     ref.listen<ScanStatus>(scanControllerProvider, (prev, next) {
@@ -162,7 +164,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               ),
                               if (items.isNotEmpty)
                                 Text(
-                                  '${items.length} içerik • Çevrimdışı hazır',
+                                  s.itemsReadyOffline(items.length),
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: AppTheme.textSecondary,
@@ -187,15 +189,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               controller: _searchController,
                               autofocus: true,
                               style: const TextStyle(fontSize: 14),
-                              decoration: const InputDecoration(
-                                hintText: 'Film, dizi veya özet ara...',
+                              decoration: InputDecoration(
+                                hintText: s.searchHint,
                                 border: InputBorder.none,
                                 enabledBorder: InputBorder.none,
                                 focusedBorder: InputBorder.none,
                                 filled: false,
                                 isDense: true,
                                 contentPadding:
-                                    EdgeInsets.symmetric(vertical: 10),
+                                    const EdgeInsets.symmetric(vertical: 10),
                               ),
                               onChanged: (v) =>
                                   setState(() => _searchQuery = v),
@@ -205,26 +207,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       const SizedBox(width: 6),
                       if (!_searching)
                         PopupMenuButton<_LibrarySort>(
-                          tooltip: 'Sırala',
+                          tooltip: s.sort,
                           initialValue: _sort,
-                          onSelected: (s) => setState(() => _sort = s),
+                          onSelected: (v) => setState(() => _sort = v),
                           itemBuilder: (_) => _LibrarySort.values
                               .map(
-                                (s) => PopupMenuItem(
-                                  value: s,
+                                (sortOpt) => PopupMenuItem(
+                                  value: sortOpt,
                                   child: Row(
                                     children: [
                                       Icon(
-                                        _sort == s
+                                        _sort == sortOpt
                                             ? Icons.check
                                             : Icons.sort_rounded,
                                         size: 16,
-                                        color: _sort == s
+                                        color: _sort == sortOpt
                                             ? AppTheme.accent
                                             : AppTheme.textSecondary,
                                       ),
                                       const SizedBox(width: 8),
-                                      Text(_sortLabel(s)),
+                                      Text(_sortLabel(sortOpt, s)),
                                     ],
                                   ),
                                 ),
@@ -335,7 +337,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     children: [
                       _FilterPill(
-                        label: 'Tümü',
+                        label: s.all,
                         icon: Icons.grid_view_rounded,
                         selected: !hasFilter,
                         onTap: () => setState(() {
@@ -346,7 +348,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         }),
                       ),
                       _FilterPill(
-                        label: 'Filmler',
+                        label: s.movies,
                         icon: Icons.movie_outlined,
                         selected: _typeFilter == 'movie' && !_animeOnly,
                         onTap: () => setState(() {
@@ -357,7 +359,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         }),
                       ),
                       _FilterPill(
-                        label: 'Diziler',
+                        label: s.seriesPlural,
                         icon: Icons.tv_rounded,
                         selected: _typeFilter == 'series' && !_animeOnly,
                         onTap: () => setState(() {
@@ -368,7 +370,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         }),
                       ),
                       _FilterPill(
-                        label: 'Animeler',
+                        label: s.anime,
                         icon: Icons.auto_awesome_rounded,
                         selected: _animeOnly,
                         onTap: () => setState(() {
@@ -380,7 +382,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         }),
                       ),
                       _FilterPill(
-                        label: 'Eşleşmemiş',
+                        label: s.unmatched,
                         icon: Icons.help_outline_rounded,
                         selected: _matchFilter == 'unmatched',
                         onTap: () => setState(() {
@@ -424,6 +426,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ? const Center(child: CircularProgressIndicator())
                       : items.isEmpty
                           ? _EmptyLibraryState(
+                              strings: s,
                               hasActiveFilter: hasFilter,
                               onOpenSettings: widget.onOpenSettings,
                             )
@@ -463,10 +466,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                                     color: AppTheme.accent,
                                                   ),
                                                   const SizedBox(width: 6),
-                                                  const Expanded(
+                                                  Expanded(
                                                     child: Text(
-                                                      'Kaldığın Yerden Devam Et',
-                                                      style: TextStyle(
+                                                      s.continueWatching,
+                                                      style: const TextStyle(
                                                         fontSize: 15,
                                                         fontWeight:
                                                             FontWeight.w700,
@@ -474,7 +477,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                                     ),
                                                   ),
                                                   IconButton(
-                                                    tooltip: 'Şeridi Gizle',
+                                                    tooltip: s.hideStrip,
                                                     icon: const Icon(
                                                       Icons.close,
                                                       size: 18,
@@ -531,8 +534,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                       children: [
                                         Text(
                                           hasFilter
-                                              ? 'Sonuçlar (${items.length})'
-                                              : 'Kütüphane',
+                                              ? s.resultsCount(items.length)
+                                              : s.navLibrary,
                                           style: const TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w700,
@@ -540,7 +543,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                         ),
                                         const Spacer(),
                                         Text(
-                                          _sortLabel(_sort),
+                                          _sortLabel(_sort, s),
                                           style: const TextStyle(
                                             fontSize: 12,
                                             color: AppTheme.textSecondary,
@@ -568,6 +571,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                         final media = items[index];
                                         return _PosterCard(
                                           media: media,
+                                          epShort: s.epShort,
                                           onTap: () =>
                                               _openDetails(media.item.id),
                                         );
@@ -659,9 +663,14 @@ class _FilterPill extends StatelessWidget {
 }
 
 class _PosterCard extends StatelessWidget {
-  const _PosterCard({required this.media, required this.onTap});
+  const _PosterCard({
+    required this.media,
+    required this.epShort,
+    required this.onTap,
+  });
 
   final LocalizedMediaItem media;
+  final String epShort;
   final VoidCallback onTap;
 
   @override
@@ -792,7 +801,7 @@ class _PosterCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            '${media.episodeCount} blm',
+                            '${media.episodeCount} $epShort',
                             style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
@@ -998,10 +1007,12 @@ class _ContinueWatchingCard extends StatelessWidget {
 
 class _EmptyLibraryState extends StatelessWidget {
   const _EmptyLibraryState({
+    required this.strings,
     required this.hasActiveFilter,
     required this.onOpenSettings,
   });
 
+  final AppStrings strings;
   final bool hasActiveFilter;
   final VoidCallback onOpenSettings;
 
@@ -1031,8 +1042,8 @@ class _EmptyLibraryState extends StatelessWidget {
             const SizedBox(height: 16),
             Text(
               hasActiveFilter
-                  ? 'Filtreye uygun içerik bulunamadı.'
-                  : 'Kütüphanen henüz boş',
+                  ? strings.emptyFilteredTitle
+                  : strings.emptyLibraryTitle,
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
@@ -1041,8 +1052,8 @@ class _EmptyLibraryState extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               hasActiveFilter
-                  ? 'Farklı bir arama veya filtre deneyin.'
-                  : 'Ayarlar bölümünden film/dizi klasörlerini ekle, gerisini Cinesoft halletsin.',
+                  ? strings.emptyFilteredSubtitle
+                  : strings.emptyLibrarySubtitle,
               textAlign: TextAlign.center,
               style: const TextStyle(color: AppTheme.textSecondary),
             ),
@@ -1051,7 +1062,7 @@ class _EmptyLibraryState extends StatelessWidget {
               FilledButton.icon(
                 onPressed: onOpenSettings,
                 icon: const Icon(Icons.folder_open),
-                label: const Text('Klasör Ekle'),
+                label: Text(strings.addFolder),
               ),
             ],
           ],
