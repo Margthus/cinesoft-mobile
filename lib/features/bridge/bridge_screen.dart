@@ -431,78 +431,21 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
           ),
           const SizedBox(height: 8),
           for (final t in bridge.transfers.take(10))
-            Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t.fileName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        if (t.status == BridgeTransferStatus.completed)
-                          Text(
-                            s.transferDone,
-                            style: const TextStyle(
-                              color: AppTheme.success,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          )
-                        else if (t.status == BridgeTransferStatus.downloading)
-                          Text(
-                            '${(t.progress * 100).round()}% • ${(t.bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s',
-                            style: const TextStyle(
-                              color: AppTheme.accent,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          )
-                        else if (t.status == BridgeTransferStatus.failed)
-                          const Icon(
-                            Icons.error_outline,
-                            color: AppTheme.danger,
-                            size: 18,
-                          )
-                        else
-                          Text(
-                            s.transferQueued,
-                            style: const TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: t.status == BridgeTransferStatus.completed
-                            ? 1.0
-                            : t.progress,
-                        minHeight: 4,
-                        color: t.status == BridgeTransferStatus.completed
-                            ? AppTheme.success
-                            : AppTheme.accent,
-                        backgroundColor: AppTheme.divider,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            _TransferCard(
+              task: t,
+              strings: s,
+              onPause: () => ref
+                  .read(bridgeControllerProvider.notifier)
+                  .pauseTransfer(t.id),
+              onResume: () => ref
+                  .read(bridgeControllerProvider.notifier)
+                  .resumeTransfer(t.id),
+              onCancel: () => ref
+                  .read(bridgeControllerProvider.notifier)
+                  .cancelTransfer(t.id),
+              onDismiss: () => ref
+                  .read(bridgeControllerProvider.notifier)
+                  .dismissTransfer(t.id),
             ),
         ],
 
@@ -587,6 +530,198 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
       height: 70,
       color: AppTheme.surfaceElevated,
       child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+    );
+  }
+}
+
+class _TransferCard extends StatelessWidget {
+  const _TransferCard({
+    required this.task,
+    required this.strings,
+    required this.onPause,
+    required this.onResume,
+    required this.onCancel,
+    required this.onDismiss,
+  });
+
+  final BridgeTransferTask task;
+  final AppStrings strings;
+  final VoidCallback onPause;
+  final VoidCallback onResume;
+  final VoidCallback onCancel;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    // Completed state: no progress bar, just clean completion banner + close button
+    if (task.status == BridgeTransferStatus.completed) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                color: AppTheme.success,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.fileName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                    Text(
+                      strings.transferDone,
+                      style: const TextStyle(
+                        color: AppTheme.success,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(
+                  Icons.close,
+                  size: 18,
+                  color: AppTheme.textSecondary,
+                ),
+                onPressed: onDismiss,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isDownloading = task.status == BridgeTransferStatus.downloading;
+    final isPaused = task.status == BridgeTransferStatus.paused;
+    final isFailed = task.status == BridgeTransferStatus.failed;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      if (isDownloading)
+                        Text(
+                          '${(task.progress * 100).round()}% • ${(task.bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s',
+                          style: const TextStyle(
+                            color: AppTheme.accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      else if (isPaused)
+                        Text(
+                          '${strings.transferPaused} • ${(task.progress * 100).round()}%',
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      else if (isFailed)
+                        Text(
+                          task.error ?? 'Error',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppTheme.danger,
+                            fontSize: 12,
+                          ),
+                        )
+                      else
+                        Text(
+                          strings.transferQueued,
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (isDownloading || task.status == BridgeTransferStatus.queued)
+                  IconButton(
+                    tooltip: strings.pause,
+                    icon: const Icon(
+                      Icons.pause_circle_outline,
+                      color: AppTheme.accent,
+                      size: 22,
+                    ),
+                    onPressed: onPause,
+                  )
+                else if (isPaused || isFailed)
+                  IconButton(
+                    tooltip: strings.resume,
+                    icon: const Icon(
+                      Icons.play_circle_outline,
+                      color: AppTheme.accent,
+                      size: 22,
+                    ),
+                    onPressed: onResume,
+                  ),
+                IconButton(
+                  tooltip: strings.cancel,
+                  icon: const Icon(
+                    Icons.close,
+                    color: AppTheme.danger,
+                    size: 20,
+                  ),
+                  onPressed: onCancel,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: task.progress,
+                  minHeight: 4,
+                  color: isFailed
+                      ? AppTheme.danger
+                      : isPaused
+                          ? AppTheme.textSecondary
+                          : AppTheme.accent,
+                  backgroundColor: AppTheme.divider,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

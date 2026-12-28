@@ -1,5 +1,9 @@
 package com.raf.raf
 
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
@@ -10,6 +14,8 @@ class MainActivity : FlutterActivity() {
     private val playerControlChannelName = "com.raf.raf/brightness"
     private var playerControlChannel: MethodChannel? = null
     private var interceptVolumeKeys: Boolean = false
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var cpuWakeLock: PowerManager.WakeLock? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -61,9 +67,54 @@ class MainActivity : FlutterActivity() {
                     interceptVolumeKeys = call.argument<Boolean>("active") ?: false
                     result.success(null)
                 }
+                "setTransferLock" -> {
+                    val active = call.argument<Boolean>("active") ?: false
+                    setHighPerfTransferLock(active)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setHighPerfTransferLock(active: Boolean) {
+        try {
+            if (active) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wifiLock == null && wm != null) {
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = wm.createWifiLock(mode, "cinesoft:transfer_wifi").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (wifiLock?.isHeld == false) wifiLock?.acquire()
+
+                val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (cpuWakeLock == null && pm != null) {
+                    cpuWakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "cinesoft:transfer_cpu"
+                    ).apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (cpuWakeLock?.isHeld == false) cpuWakeLock?.acquire(60 * 60 * 1000L)
+            } else {
+                if (wifiLock?.isHeld == true) wifiLock?.release()
+                if (cpuWakeLock?.isHeld == true) cpuWakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onDestroy() {
+        setHighPerfTransferLock(false)
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -74,7 +125,6 @@ class MainActivity : FlutterActivity() {
                     val delta = if (code == KeyEvent.KEYCODE_VOLUME_UP) 5.0 else -5.0
                     playerControlChannel?.invokeMethod("onVolumeKey", delta)
                 }
-                // Consume both DOWN and UP so Android's system volume HUD never opens
                 return true
             }
         }

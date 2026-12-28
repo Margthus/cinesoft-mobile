@@ -341,6 +341,9 @@ class AppStrings {
   String get downloadStarted => _t(tr: 'Aktarım başladı, bitince kütüphaneye eklenecek.', en: 'Transfer started; will be added to library when done.', es: 'Transferencia iniciada; se añadirá a la biblioteca.', de: 'Übertragung gestartet; wird danach zur Mediathek hinzugefügt.', fr: 'Transfert démarré ; sera ajouté à la bibliothèque.');
   String get noPcFound => _t(tr: 'Aynı Wi-Fi\'da açık Cinesoft PC bulunamadı. Elle IP girebilirsin.', en: 'No Cinesoft PC found on Wi-Fi. You can connect manually.', es: 'No se encontró ningún PC en Wi-Fi. Puedes conectar manualmente.', de: 'Kein Cinesoft-PC im WLAN gefunden. Manuell verbinden.', fr: 'Aucun PC Cinesoft trouvé en Wi-Fi. Connexion manuelle possible.');
   String get pcLibraryEmpty => _t(tr: 'PC kütüphanesinde aktarılacak içerik yok.', en: 'No items in PC library.', es: 'No hay títulos en la biblioteca del PC.', de: 'Keine Inhalte in der PC-Mediathek.', fr: 'Aucun contenu dans la bibliothèque PC.');
-  String get transferDone => _t(tr: 'Tamamlandı', en: 'Completed', es: 'Completado', de: 'Abgeschlossen', fr: 'Terminé');
+  String get transferDone => _t(tr: 'Aktarım tamamlandı', en: 'Transfer completed', es: 'Transferencia completada', de: 'Übertragung abgeschlossen', fr: 'Transfert terminé');
+  String get transferPaused => _t(tr: 'Duraklatıldı', en: 'Paused', es: 'Pausado', de: 'Pausiert', fr: 'En pause');
   String get transferQueued => _t(tr: 'Sırada', en: 'Queued', es: 'En cola', de: 'Warteschlange', fr: 'En attente');
+  String get pause => _t(tr: 'Duraklat', en: 'Pause', es: 'Pausar', de: 'Pausieren', fr: 'Pause');
+  String get resume => _t(tr: 'Devam Et', en: 'Resume', es: 'Reanudar', de: 'Fortsetzen', fr: 'Reprendre');
 }

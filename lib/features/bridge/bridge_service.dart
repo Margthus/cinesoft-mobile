@@ -170,13 +170,15 @@ class BridgeService {
     } catch (_) {}
   }
 
-  /// Downloads a single file from Windows Bridge into [destPath] via `.part` temp file.
+  /// Downloads a single file from Windows Bridge into [destPath] via `.part` temp file,
+  /// supporting HTTP Range resume and cancellation via [cancelToken].
   Future<void> downloadFile({
     required PairedPcConfig pc,
     required String fileId,
     required String destPath,
     required void Function(int received, int total, double bytesPerSec)
         onProgress,
+    CancelToken? cancelToken,
   }) async {
     final dir = Directory(p.dirname(destPath));
     if (!await dir.exists()) {
@@ -184,38 +186,92 @@ class BridgeService {
     }
 
     final tmpPath = '$destPath.part';
+    final tmpFile = File(tmpPath);
+    var existingBytes = 0;
+    if (await tmpFile.exists()) {
+      existingBytes = await tmpFile.length();
+    }
+
+    final headers = <String, dynamic>{'X-Bridge-Token': pc.token};
+    if (existingBytes > 0) {
+      headers['Range'] = 'bytes=$existingBytes-';
+    }
+
+    final response = await _dio.get<ResponseBody>(
+      '${pc.baseUrl}/bridge/file/$fileId',
+      cancelToken: cancelToken,
+      options: Options(
+        headers: headers,
+        responseType: ResponseType.stream,
+        receiveTimeout: const Duration(hours: 6),
+        validateStatus: (s) => s != null && (s == 200 || s == 206 || s == 416),
+      ),
+    );
+
+    if (response.statusCode == 416) {
+      // Already fully downloaded
+      final destFile = File(destPath);
+      if (await destFile.exists()) await destFile.delete();
+      await tmpFile.rename(destPath);
+      onProgress(existingBytes, existingBytes, 0);
+      return;
+    }
+
+    final isResume = response.statusCode == 206 && existingBytes > 0;
+    final startOffset = isResume ? existingBytes : 0;
+    final contentLength = int.tryParse(
+          response.headers.value(Headers.contentLengthHeader) ?? '',
+        ) ??
+        0;
+    final totalBytes = startOffset + contentLength;
+
+    final sink = tmpFile.openWrite(
+      mode: isResume ? FileMode.append : FileMode.write,
+    );
+
     final sw = Stopwatch()..start();
-    var lastBytes = 0;
+    var received = startOffset;
+    var lastBytes = startOffset;
     var lastMs = 0;
     var smoothedSpeed = 0.0;
 
-    await _dio.download(
-      '${pc.baseUrl}/bridge/file/$fileId',
-      tmpPath,
-      options: Options(
-        headers: {'X-Bridge-Token': pc.token},
-        receiveTimeout: const Duration(hours: 6),
-      ),
-      onReceiveProgress: (received, total) {
+    try {
+      final stream = response.data!.stream;
+      await for (final chunk in stream) {
+        if (cancelToken?.isCancelled == true) {
+          throw DioException(
+            requestOptions: response.requestOptions,
+            type: DioExceptionType.cancel,
+            error: cancelToken?.cancelError?.error,
+          );
+        }
+        sink.add(chunk);
+        received += chunk.length;
+
         final nowMs = sw.elapsedMilliseconds;
-        if (nowMs - lastMs >= 300) {
+        if (nowMs - lastMs >= 250) {
           final dt = (nowMs - lastMs) / 1000.0;
           final instSpeed = (received - lastBytes) / dt;
           smoothedSpeed = smoothedSpeed == 0
               ? instSpeed
-              : (smoothedSpeed * 0.6 + instSpeed * 0.4);
+              : (smoothedSpeed * 0.65 + instSpeed * 0.35);
           lastBytes = received;
           lastMs = nowMs;
+          onProgress(received, totalBytes, smoothedSpeed);
         }
-        onProgress(received, total, smoothedSpeed);
-      },
-    );
+      }
+      await sink.flush();
+      await sink.close();
+    } catch (e) {
+      await sink.close();
+      rethrow;
+    }
 
-    final tmpFile = File(tmpPath);
     final destFile = File(destPath);
     if (await destFile.exists()) {
       await destFile.delete();
     }
     await tmpFile.rename(destPath);
+    onProgress(received, totalBytes > 0 ? totalBytes : received, smoothedSpeed);
   }
 }

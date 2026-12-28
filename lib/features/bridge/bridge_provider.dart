@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/database/database_provider.dart';
 import '../../core/network/tmdb_client.dart';
@@ -54,11 +58,24 @@ class BridgeState {
   }
 }
 
+class _QueuedDownload {
+  _QueuedDownload({
+    required this.taskId,
+    required this.file,
+    required this.destDir,
+  });
+
+  final String taskId;
+  final BridgeFileEntry file;
+  final String destDir;
+}
+
 final bridgeServiceProvider = Provider<BridgeService>((ref) {
   return BridgeService(ref.watch(dioProvider));
 });
 
 class BridgeController extends Notifier<BridgeState> {
+  static const _transferChannel = MethodChannel('com.raf.raf/brightness');
   static const _kPcName = 'bridge.pcName';
   static const _kPcIp = 'bridge.pcIp';
   static const _kPcPort = 'bridge.pcPort';
@@ -66,7 +83,10 @@ class BridgeController extends Notifier<BridgeState> {
 
   Timer? _pushPollTimer;
   final Set<String> _handledPushIds = {};
-  bool _isDownloadingQueue = false;
+  final Queue<_QueuedDownload> _pendingQueue = Queue();
+  final Map<String, _QueuedDownload> _jobMetaById = {};
+  final Map<String, CancelToken> _cancelTokens = {};
+  bool _isWorkerRunning = false;
 
   @override
   BridgeState build() {
@@ -83,6 +103,7 @@ class BridgeController extends Notifier<BridgeState> {
 
     ref.onDispose(() {
       _pushPollTimer?.cancel();
+      _setHighPerfLock(false);
     });
 
     if (paired != null) {
@@ -93,6 +114,20 @@ class BridgeController extends Notifier<BridgeState> {
     }
 
     return BridgeState(pairedPc: paired);
+  }
+
+  Future<void> _setHighPerfLock(bool active) async {
+    try {
+      await _transferChannel.invokeMethod<void>(
+        'setTransferLock',
+        {'active': active},
+      );
+      if (active) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (_) {}
   }
 
   void _startPushPolling() {
@@ -117,9 +152,7 @@ class BridgeController extends Notifier<BridgeState> {
           files: job.files,
         );
       }
-    } catch (_) {
-      // PC might be offline; ignore silently during background poll.
-    }
+    } catch (_) {}
   }
 
   Future<void> discover() async {
@@ -163,6 +196,14 @@ class BridgeController extends Notifier<BridgeState> {
 
   Future<void> disconnect() async {
     _pushPollTimer?.cancel();
+    for (final ct in _cancelTokens.values) {
+      ct.cancel('cancelled');
+    }
+    _cancelTokens.clear();
+    _pendingQueue.clear();
+    _jobMetaById.clear();
+    await _setHighPerfLock(false);
+
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.remove(_kPcName);
     await prefs.remove(_kPcIp);
@@ -215,11 +256,7 @@ class BridgeController extends Notifier<BridgeState> {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
-    final newTasks = <({
-      BridgeTransferTask task,
-      BridgeFileEntry file,
-      String destDir,
-    })>[];
+    final newTasks = <BridgeTransferTask>[];
 
     for (final f in files) {
       final destDir = (mediaType == 'tv' ||
@@ -233,53 +270,117 @@ class BridgeController extends Notifier<BridgeState> {
             )
           : p.join(baseDir, 'Movies');
 
+      final id = '${f.fileId}_${DateTime.now().microsecondsSinceEpoch}';
       final task = BridgeTransferTask(
-        id: '${f.fileId}_${DateTime.now().millisecondsSinceEpoch}',
+        id: id,
         title: title,
         fileName: f.fileName,
         totalBytes: f.size,
       );
-      newTasks.add((task: task, file: f, destDir: destDir));
+      final job = _QueuedDownload(taskId: id, file: f, destDir: destDir);
+      _jobMetaById[id] = job;
+      _pendingQueue.add(job);
+      newTasks.add(task);
     }
 
     state = state.copyWith(
-      transfers: [
-        ...newTasks.map((e) => e.task),
-        ...state.transfers,
-      ],
+      transfers: [...newTasks, ...state.transfers],
     );
 
-    _runDownloadLoop(pc, newTasks);
+    _pumpWorker();
   }
 
-  Future<void> _runDownloadLoop(
-    PairedPcConfig pc,
-    List<({BridgeTransferTask task, BridgeFileEntry file, String destDir})>
-        batch,
-  ) async {
-    while (_isDownloadingQueue) {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+  void pauseTransfer(String taskId) {
+    final ct = _cancelTokens[taskId];
+    if (ct != null && !ct.isCancelled) {
+      ct.cancel('paused');
+    } else {
+      // Remove from pending queue if not started yet
+      _pendingQueue.removeWhere((j) => j.taskId == taskId);
+      _updateTask(
+        taskId,
+        (t) => t.copyWith(
+          status: BridgeTransferStatus.paused,
+          bytesPerSec: 0,
+        ),
+      );
     }
-    _isDownloadingQueue = true;
+  }
+
+  void resumeTransfer(String taskId) {
+    final meta = _jobMetaById[taskId];
+    if (meta == null) return;
+    _updateTask(
+      taskId,
+      (t) => t.copyWith(
+        status: BridgeTransferStatus.queued,
+        clearError: true,
+      ),
+    );
+    _pendingQueue.add(meta);
+    _pumpWorker();
+  }
+
+  Future<void> cancelTransfer(String taskId) async {
+    final ct = _cancelTokens[taskId];
+    if (ct != null && !ct.isCancelled) {
+      ct.cancel('cancelled');
+    }
+    _pendingQueue.removeWhere((j) => j.taskId == taskId);
+    final meta = _jobMetaById.remove(taskId);
+    if (meta != null) {
+      try {
+        final partFile = File('${p.join(meta.destDir, meta.file.fileName)}.part');
+        if (await partFile.exists()) await partFile.delete();
+      } catch (_) {}
+    }
+    dismissTransfer(taskId);
+  }
+
+  void dismissTransfer(String taskId) {
+    _jobMetaById.remove(taskId);
+    state = state.copyWith(
+      transfers: state.transfers.where((t) => t.id != taskId).toList(),
+    );
+  }
+
+  Future<void> _pumpWorker() async {
+    if (_isWorkerRunning) return;
+    final pc = state.pairedPc;
+    if (pc == null || _pendingQueue.isEmpty) return;
+
+    _isWorkerRunning = true;
+    await _setHighPerfLock(true);
     var anyCompleted = false;
 
     try {
       final svc = ref.read(bridgeServiceProvider);
-      for (final entry in batch) {
+      while (_pendingQueue.isNotEmpty) {
+        final currentPc = state.pairedPc;
+        if (currentPc == null) break;
+
+        final job = _pendingQueue.removeFirst();
+        final ct = CancelToken();
+        _cancelTokens[job.taskId] = ct;
+
         _updateTask(
-          entry.task.id,
-          (t) => t.copyWith(status: BridgeTransferStatus.downloading),
+          job.taskId,
+          (t) => t.copyWith(
+            status: BridgeTransferStatus.downloading,
+            clearError: true,
+          ),
         );
 
         try {
-          final destPath = p.join(entry.destDir, entry.file.fileName);
+          final destPath = p.join(job.destDir, job.file.fileName);
           await svc.downloadFile(
-            pc: pc,
-            fileId: entry.file.fileId,
+            pc: currentPc,
+            fileId: job.file.fileId,
             destPath: destPath,
+            cancelToken: ct,
             onProgress: (received, total, speed) {
               _updateTask(
-                entry.task.id,
+                job.taskId,
                 (t) => t.copyWith(
                   receivedBytes: received,
                   totalBytes: total > 0 ? total : t.totalBytes,
@@ -289,38 +390,67 @@ class BridgeController extends Notifier<BridgeState> {
             },
           );
 
-          // Also download any sibling subtitles (.srt/.ass/.vtt)
-          for (final sub in entry.file.subtitles) {
+          // Download sibling subtitles (.srt/.ass/.vtt)
+          for (final sub in job.file.subtitles) {
             try {
               await svc.downloadFile(
-                pc: pc,
+                pc: currentPc,
                 fileId: sub.fileId,
-                destPath: p.join(entry.destDir, sub.fileName),
+                destPath: p.join(job.destDir, sub.fileName),
                 onProgress: (_, _, _) {},
               );
             } catch (_) {}
           }
 
           _updateTask(
-            entry.task.id,
+            job.taskId,
             (t) => t.copyWith(
               receivedBytes: t.totalBytes,
+              bytesPerSec: 0,
               status: BridgeTransferStatus.completed,
             ),
           );
+          _jobMetaById.remove(job.taskId);
           anyCompleted = true;
+        } on DioException catch (e) {
+          if (e.type == DioExceptionType.cancel) {
+            final reason = e.error?.toString();
+            if (reason == 'paused') {
+              _updateTask(
+                job.taskId,
+                (t) => t.copyWith(
+                  status: BridgeTransferStatus.paused,
+                  bytesPerSec: 0,
+                ),
+              );
+            }
+            // If 'cancelled', task was already removed by cancelTransfer()
+          } else {
+            _updateTask(
+              job.taskId,
+              (t) => t.copyWith(
+                status: BridgeTransferStatus.failed,
+                bytesPerSec: 0,
+                error: e.message ?? '$e',
+              ),
+            );
+          }
         } catch (e) {
           _updateTask(
-            entry.task.id,
+            job.taskId,
             (t) => t.copyWith(
               status: BridgeTransferStatus.failed,
+              bytesPerSec: 0,
               error: '$e',
             ),
           );
+        } finally {
+          _cancelTokens.remove(job.taskId);
         }
       }
     } finally {
-      _isDownloadingQueue = false;
+      _isWorkerRunning = false;
+      await _setHighPerfLock(false);
     }
 
     if (anyCompleted) {

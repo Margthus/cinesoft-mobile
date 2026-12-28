@@ -162,7 +162,7 @@ class BridgePushJob {
   }
 }
 
-enum BridgeTransferStatus { queued, downloading, completed, failed }
+enum BridgeTransferStatus { queued, downloading, paused, completed, failed }
 
 class BridgeTransferTask {
   const BridgeTransferTask({
@@ -194,6 +194,7 @@ class BridgeTransferTask {
     double? bytesPerSec,
     BridgeTransferStatus? status,
     String? error,
+    bool clearError = false,
   }) {
     return BridgeTransferTask(
       id: id,
@@ -203,7 +204,7 @@ class BridgeTransferTask {
       receivedBytes: receivedBytes ?? this.receivedBytes,
       bytesPerSec: bytesPerSec ?? this.bytesPerSec,
       status: status ?? this.status,
-      error: error ?? this.error,
+      error: clearError ? null : (error ?? this.error),
     );
   }
 }
