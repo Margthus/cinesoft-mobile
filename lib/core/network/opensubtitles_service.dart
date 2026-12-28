@@ -15,6 +15,7 @@ class OpenSubResult {
     required this.fileName,
     required this.langCode,
     required this.langLabel,
+    this.downloadsCount = 0,
     this.isHashMatch = false,
   });
 
@@ -23,6 +24,7 @@ class OpenSubResult {
   final String fileName;
   final String langCode;
   final String langLabel;
+  final int downloadsCount;
   final bool isHashMatch;
 }
 
@@ -31,17 +33,19 @@ class OpenSubtitlesService {
 
   final Dio _dio;
 
-  static const _openSubBase = 'https://opensubtitles-v3.strem.io/subtitles';
+  static const _restBase = 'https://rest.opensubtitles.org/search';
+  static const _stremioBase = 'https://opensubtitles-v3.strem.io/subtitles';
   static const _cinemetaBase = 'https://v3-cinemeta.strem.io/catalog';
 
-  /// Supported filter languages mapped to ISO-639-2/B codes used by OpenSubtitles v3.
-  static const Map<String, ({String label, Set<String> codes})> languages = {
-    'tr': (label: 'Türkçe', codes: {'tur', 'tr'}),
-    'en': (label: 'English', codes: {'eng', 'en'}),
-    'es': (label: 'Español', codes: {'spa', 'es'}),
-    'de': (label: 'Deutsch', codes: {'ger', 'deu', 'de'}),
-    'fr': (label: 'Français', codes: {'fre', 'fra', 'fr'}),
-    'all': (label: 'All / Tümü', codes: {}),
+  /// Supported filter languages mapped to ISO-639-2/B codes used by OpenSubtitles.
+  static const Map<String, ({String label, String restCode, Set<String> codes})>
+      languages = {
+    'tr': (label: 'Türkçe', restCode: 'tur', codes: {'tur', 'tr'}),
+    'en': (label: 'English', restCode: 'eng', codes: {'eng', 'en'}),
+    'es': (label: 'Español', restCode: 'spa', codes: {'spa', 'es'}),
+    'de': (label: 'Deutsch', restCode: 'ger', codes: {'ger', 'deu', 'de'}),
+    'fr': (label: 'Français', restCode: 'fre', codes: {'fre', 'fra', 'fr'}),
+    'all': (label: 'All / Tümü', restCode: 'all', codes: {}),
   };
 
   /// Standard 64-bit OpenSubtitles hash: fileSize + sum(first 64KB as uint64 LE) + sum(last 64KB as uint64 LE).
@@ -82,7 +86,6 @@ class OpenSubtitlesService {
     }
   }
 
-  /// Resolves an IMDb ID (`tt...`) via Cinemeta catalog search (no API key required).
   Future<String?> resolveImdbId({
     required String title,
     required String mediaType,
@@ -123,17 +126,147 @@ class OpenSubtitlesService {
     String langFilter = 'tr',
   }) async {
     final imdbId = await resolveImdbId(title: title, mediaType: mediaType);
-    if (imdbId == null) return [];
+    final hashInfo = await computeHash(videoPath);
 
+    // 1. Primary: OpenSubtitles REST API (returns real SubFileName & MovieReleaseName)
+    final restResults = await _searchViaRest(
+      imdbId: imdbId,
+      hashInfo: hashInfo,
+      mediaType: mediaType,
+      season: season,
+      episode: episode,
+      langFilter: langFilter,
+    );
+    if (restResults.isNotEmpty) {
+      return restResults;
+    }
+
+    // 2. Fallback: OpenSubtitles v3 Stremio addon
+    if (imdbId == null) return [];
+    return _searchViaStremioFallback(
+      imdbId: imdbId,
+      hashInfo: hashInfo,
+      mediaType: mediaType,
+      season: season,
+      episode: episode,
+      langFilter: langFilter,
+    );
+  }
+
+  Future<List<OpenSubResult>> _searchViaRest({
+    required String? imdbId,
+    required ({String hash, int size})? hashInfo,
+    required String mediaType,
+    int? season,
+    int? episode,
+    required String langFilter,
+  }) async {
+    final restLang = languages[langFilter]?.restCode ?? 'all';
+    final urls = <String>[];
+
+    // Parameters MUST be in strict alphabetical order for rest.opensubtitles.org
+    if (hashInfo != null) {
+      final parts = <String>[
+        'moviebytesize-${hashInfo.size}',
+        'moviehash-${hashInfo.hash}',
+        if (restLang != 'all') 'sublanguageid-$restLang',
+      ];
+      urls.add('$_restBase/${parts.join('/')}');
+    }
+
+    if (imdbId != null && imdbId.startsWith('tt')) {
+      final numericImdb = imdbId.substring(2);
+      final parts = <String>[
+        if (mediaType == 'series' && episode != null) 'episode-$episode',
+        'imdbid-$numericImdb',
+        if (mediaType == 'series' && season != null) 'season-$season',
+        if (restLang != 'all') 'sublanguageid-$restLang',
+      ];
+      urls.add('$_restBase/${parts.join('/')}');
+    }
+
+    final seenIds = <String>{};
+    final results = <OpenSubResult>[];
+
+    for (final url in urls) {
+      try {
+        final resp = await _dio.get<dynamic>(
+          url,
+          options: Options(
+            headers: const {'User-Agent': 'TemporaryUserAgent'},
+            sendTimeout: const Duration(seconds: 8),
+            receiveTimeout: const Duration(seconds: 10),
+          ),
+        );
+        if (resp.statusCode != 200 || resp.data is! List) continue;
+
+        for (final raw in resp.data as List) {
+          if (raw is! Map) continue;
+          final fmt = (raw['SubFormat'] ?? '').toString().toLowerCase();
+          // Skip binary/image formats like .sub/.idx
+          if (fmt.isNotEmpty &&
+              !const {'srt', 'ass', 'ssa', 'vtt'}.contains(fmt)) {
+            continue;
+          }
+
+          final dlUrl = (raw['SubDownloadLink'] ?? '').toString().trim();
+          if (dlUrl.isEmpty) continue;
+
+          final id = (raw['IDSubtitleFile'] ?? dlUrl).toString();
+          if (!seenIds.add(id)) continue;
+
+          final fileName = (raw['SubFileName']?.toString().trim().isNotEmpty == true)
+              ? raw['SubFileName'].toString().trim()
+              : (raw['MovieReleaseName']?.toString().trim().isNotEmpty == true)
+                  ? raw['MovieReleaseName'].toString().trim()
+                  : 'OpenSubtitles.$fmt';
+
+          final langCode = (raw['SubLanguageID'] ?? '').toString().toLowerCase();
+          final matchedBy = (raw['MatchedBy'] ?? '').toString().toLowerCase();
+          final dlCount =
+              int.tryParse((raw['SubDownloadsCnt'] ?? '0').toString()) ?? 0;
+
+          results.add(
+            OpenSubResult(
+              id: id,
+              url: dlUrl,
+              fileName: fileName,
+              langCode: langCode,
+              langLabel: _friendlyLang(langCode),
+              downloadsCount: dlCount,
+              isHashMatch: matchedBy == 'moviehash',
+            ),
+          );
+        }
+      } catch (_) {
+        // Continue to next URL or fallback
+      }
+    }
+
+    results.sort((a, b) {
+      if (a.isHashMatch != b.isHashMatch) return a.isHashMatch ? -1 : 1;
+      return b.downloadsCount.compareTo(a.downloadsCount);
+    });
+
+    return results.take(30).toList();
+  }
+
+  Future<List<OpenSubResult>> _searchViaStremioFallback({
+    required String imdbId,
+    required ({String hash, int size})? hashInfo,
+    required String mediaType,
+    int? season,
+    int? episode,
+    required String langFilter,
+  }) async {
     final subType = mediaType == 'series' ? 'series' : 'movie';
     final idSegment = (mediaType == 'series' && season != null && episode != null)
         ? '$imdbId:$season:$episode'
         : imdbId;
 
-    final hashInfo = await computeHash(videoPath);
     final url = hashInfo != null
-        ? '$_openSubBase/$subType/$idSegment/videoHash=${hashInfo.hash}&videoSize=${hashInfo.size}.json'
-        : '$_openSubBase/$subType/$idSegment.json';
+        ? '$_stremioBase/$subType/$idSegment/videoHash=${hashInfo.hash}&videoSize=${hashInfo.size}.json'
+        : '$_stremioBase/$subType/$idSegment.json';
 
     final resp = await _dio.get<dynamic>(
       url,
@@ -149,6 +282,7 @@ class OpenSubtitlesService {
 
     final filterCodes = languages[langFilter]?.codes ?? const <String>{};
     final results = <OpenSubResult>[];
+    var idx = 0;
 
     for (final raw in rawList) {
       if (raw is! Map) continue;
@@ -157,69 +291,30 @@ class OpenSubtitlesService {
       final lang = (raw['lang'] ?? '').toString().toLowerCase();
       if (filterCodes.isNotEmpty && !filterCodes.contains(lang)) continue;
 
+      idx++;
       final id = (raw['id'] ?? subUrl).toString();
       final isHash = (raw['m']?.toString() == 'h') ||
           subUrl.contains('hash') ||
           id.contains('hash');
 
-      final displayName = _extractFileName(raw, subUrl, id, _friendlyLang(lang));
-
+      final langLabel = _friendlyLang(lang);
       results.add(
         OpenSubResult(
           id: id,
           url: subUrl,
-          fileName: displayName,
+          fileName: '$langLabel • OpenSubtitles #$idx',
           langCode: lang,
-          langLabel: _friendlyLang(lang),
+          langLabel: langLabel,
           isHashMatch: isHash,
         ),
       );
     }
 
-    results.sort((a, b) {
-      if (a.isHashMatch != b.isHashMatch) return a.isHashMatch ? -1 : 1;
-      return a.fileName.compareTo(b.fileName);
-    });
-
     return results.take(30).toList();
   }
 
-  String _extractFileName(
-    Map<dynamic, dynamic> raw,
-    String url,
-    String id,
-    String langLabel,
-  ) {
-    for (final key in const [
-      'SubFileName',
-      'subtitle_file_name',
-      'filename',
-      'file_name',
-      'MovieReleaseName',
-      'movie_release_name',
-      'release',
-      'title',
-    ]) {
-      final val = raw[key]?.toString().trim();
-      if (val != null && val.isNotEmpty) return val;
-    }
-
-    // Try extracting readable filename from URL path
-    try {
-      final uri = Uri.parse(url);
-      if (uri.pathSegments.isNotEmpty) {
-        final last = Uri.decodeComponent(uri.pathSegments.last).trim();
-        if (last.isNotEmpty && last != 'subtitles') {
-          return last;
-        }
-      }
-    } catch (_) {}
-
-    return id.isNotEmpty ? 'OpenSubtitles #$id ($langLabel)' : langLabel;
-  }
-
-  /// Downloads subtitle text, normalizes encoding (UTF-8 / Windows-1254 Turkish)
-  /// and line endings so libmpv seeking never drifts, and saves alongside [videoPath].
+  /// Downloads subtitle (auto-decompressing `.gz` from rest.opensubtitles.org),
+  /// normalizes encoding (UTF-8 / Windows-1254 Turkish) and line endings, and saves alongside [videoPath].
   Future<String> downloadSubtitle({
     required OpenSubResult sub,
     required String videoPath,
@@ -227,14 +322,20 @@ class OpenSubtitlesService {
     final resp = await _dio.get<List<int>>(
       sub.url,
       options: Options(
+        headers: const {'User-Agent': 'TemporaryUserAgent'},
         responseType: ResponseType.bytes,
         sendTimeout: const Duration(seconds: 10),
         receiveTimeout: const Duration(seconds: 15),
       ),
     );
-    final bytes = resp.data;
+    var bytes = resp.data;
     if (bytes == null || bytes.isEmpty) {
       throw Exception('Empty subtitle response');
+    }
+
+    // Decompress gzip if magic header (0x1F 0x8B) is present
+    if (bytes.length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B) {
+      bytes = gzip.decode(bytes);
     }
 
     String text;
@@ -244,7 +345,6 @@ class OpenSubtitlesService {
       text = _decodeWindows1254(bytes);
     }
 
-    // Strip UTF-8 BOM and normalize line endings for clean libmpv seeking
     if (text.startsWith('\uFEFF')) {
       text = text.substring(1);
     }
@@ -265,7 +365,6 @@ class OpenSubtitlesService {
     return targetPath;
   }
 
-  /// Decodes legacy Turkish Windows-1254 (CP1254) bytes into proper UTF-8 string.
   String _decodeWindows1254(List<int> bytes) {
     const cp1254Map = <int, int>{
       0x80: 0x20AC,
@@ -293,12 +392,12 @@ class OpenSubtitlesService {
       0x9B: 0x203A,
       0x9C: 0x0153,
       0x9F: 0x0178,
-      0xD0: 0x011E, // Ğ
-      0xDD: 0x0130, // İ
-      0xDE: 0x015E, // Ş
-      0xF0: 0x011F, // ğ
-      0xFD: 0x0131, // ı
-      0xFE: 0x015F, // ş
+      0xD0: 0x011E,
+      0xDD: 0x0130,
+      0xDE: 0x015E,
+      0xF0: 0x011F,
+      0xFD: 0x0131,
+      0xFE: 0x015F,
     };
     final sb = StringBuffer();
     for (final b in bytes) {

@@ -1283,7 +1283,38 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   : Icons.radio_button_off,
                               color: AppTheme.accent,
                             ),
-                            title: Text(s.externalSubLabel(ext.label)),
+                            title: Text(
+                              s.externalSubLabel(ext.label),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton(
+                              tooltip: s.clear,
+                              icon: const Icon(
+                                Icons.close,
+                                size: 18,
+                                color: AppTheme.danger,
+                              ),
+                              onPressed: () async {
+                                if (_activeExternalSubPath == ext.path) {
+                                  await _player
+                                      .setSubtitleTrack(SubtitleTrack.no());
+                                  _activeExternalSubPath = null;
+                                }
+                                try {
+                                  final f = File(ext.path);
+                                  if (await f.exists()) await f.delete();
+                                } catch (_) {}
+                                final refreshed =
+                                    await SubtitleFinder.findForVideo(
+                                  _currentItem.filePath,
+                                );
+                                if (mounted) {
+                                  setState(() => _externalSubtitles = refreshed);
+                                  setSheetState(() {});
+                                }
+                              },
+                            ),
                             onTap: () async {
                               await _selectExternalSubtitle(ext);
                               if (ctx.mounted) Navigator.pop(ctx);
