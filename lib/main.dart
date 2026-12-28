@@ -113,6 +113,7 @@ class _HomeShellState extends ConsumerState<_HomeShell>
   Widget build(BuildContext context) {
     final s = AppStrings.of(ref.watch(settingsProvider).language);
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: IndexedStack(
         index: _index,
         children: [

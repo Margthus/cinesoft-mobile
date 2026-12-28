@@ -102,6 +102,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _genreFilter != null;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: StreamBuilder<List<LocalizedMediaItem>>(
           stream: db.watchLibrary(

@@ -108,6 +108,7 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
     final pc = bridge.pairedPc;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text(s.navPcBridge),
         actions: [
@@ -134,7 +135,8 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
 
   Widget _buildPairView(BridgeState bridge, AppStrings s) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 280),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: [
         Container(
           padding: const EdgeInsets.all(16),
