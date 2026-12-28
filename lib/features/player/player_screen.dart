@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/database/app_database.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
@@ -101,6 +102,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
+  late final AppDatabase _db;
   late final Player _player;
   late final VideoController _controller;
 
@@ -154,6 +156,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
+    _db = ref.read(appDatabaseProvider);
 
     final prefs = ref.read(sharedPreferencesProvider);
     _subtitleFontSize = prefs.getDouble(_kSubSize) ?? 34.0;
@@ -400,9 +403,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final isCompleted =
         forceCompleted || ratio >= AppConstants.completionThreshold;
 
-    final db = ref.read(appDatabaseProvider);
     if (_currentItem.episodeId != null) {
-      await db.updateEpisodeProgress(
+      await _db.updateEpisodeProgress(
         episodeId: _currentItem.episodeId!,
         seriesId: _currentItem.mediaId,
         progressMs: posMs,
@@ -410,7 +412,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         isCompleted: isCompleted,
       );
     } else {
-      await db.updateMovieProgress(
+      await _db.updateMovieProgress(
         mediaId: _currentItem.mediaId,
         progressMs: posMs,
         durationMs: durMs,

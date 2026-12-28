@@ -65,7 +65,10 @@ class _BridgeScreenState extends ConsumerState<BridgeScreen> {
         ],
       ),
     );
-    pinCtrl.dispose();
+    Future<void>.delayed(
+      const Duration(milliseconds: 300),
+      pinCtrl.dispose,
+    );
 
     if (pin != null && pin.isNotEmpty) {
       setState(() => _pairing = true);
