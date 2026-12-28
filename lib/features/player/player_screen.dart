@@ -698,24 +698,67 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     ).whenComplete(_restartHideTimer);
   }
 
-  void _showTracksSheet() {
+  Future<void> _showTracksSheet() async {
     _hideTimer?.cancel();
+
+    final audioTracks = _player.state.tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+    final subtitleTracks = _player.state.tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+
+    // Query libmpv's actual resolved aid/sid so auto-selected tracks show as checked
+    String? mpvAid;
+    String? mpvSid;
+    try {
+      final native = _player.platform;
+      if (native is NativePlayer) {
+        mpvAid = await native.getProperty('aid');
+        mpvSid = await native.getProperty('sid');
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    final stateAudioId = _player.state.track.audio.id;
+    String? activeAudioId;
+    if (mpvAid != null &&
+        mpvAid.isNotEmpty &&
+        mpvAid != 'no' &&
+        mpvAid != 'false' &&
+        mpvAid != 'auto') {
+      activeAudioId = mpvAid;
+    } else if (stateAudioId != 'auto' && stateAudioId != 'no') {
+      activeAudioId = stateAudioId;
+    } else if (audioTracks.isNotEmpty) {
+      activeAudioId = audioTracks.first.id;
+    }
+
+    final stateSubId = _player.state.track.subtitle.id;
+    String? activeSubId;
+    if (_activeExternalSubPath == null) {
+      if (mpvSid != null &&
+          mpvSid.isNotEmpty &&
+          mpvSid != 'no' &&
+          mpvSid != 'false' &&
+          mpvSid != 'auto') {
+        activeSubId = mpvSid;
+      } else if (stateSubId != 'auto' && stateSubId != 'no') {
+        activeSubId = stateSubId;
+      }
+    }
+
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppTheme.surface,
       isScrollControlled: true,
       builder: (ctx) {
-        final audioTracks = _player.state.tracks.audio
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .toList();
-        final subtitleTracks = _player.state.tracks.subtitle
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .toList();
-        final activeAudio = _player.state.track.audio;
-        final activeSub = _player.state.track.subtitle;
-
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
+            final isSubOff =
+                _activeExternalSubPath == null && activeSubId == null;
+
             return SafeArea(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
@@ -759,7 +802,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
-                                activeAudio.id == track.id
+                                activeAudioId == track.id
                                     ? Icons.radio_button_checked
                                     : Icons.radio_button_off,
                                 color: AppTheme.accent,
@@ -789,8 +832,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(
-                            activeSub.id == 'no' &&
-                                    _activeExternalSubPath == null
+                            isSubOff
                                 ? Icons.radio_button_checked
                                 : Icons.radio_button_off,
                             color: AppTheme.accent,
@@ -823,7 +865,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(
-                              activeSub.id == track.id &&
+                              activeSubId == track.id &&
                                       _activeExternalSubPath == null
                                   ? Icons.radio_button_checked
                                   : Icons.radio_button_off,
