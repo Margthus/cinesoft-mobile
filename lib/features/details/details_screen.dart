@@ -144,6 +144,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
               filePath: detail.media.item.filePath!,
               title: detail.media.displayTitle,
               mediaId: detail.media.item.id,
+              mediaType: 'movie',
               initialPositionMs: detail.media.item.isCompleted
                   ? 0
                   : detail.media.item.progressMs,
@@ -178,6 +179,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
             subtitle: '$code • ${ep.name}',
             mediaId: detail.media.item.id,
             episodeId: ep.episode.id,
+            mediaType: 'series',
+            seasonNumber: ep.episode.seasonNumber,
+            episodeNumber: ep.episode.episodeNumber,
             initialPositionMs:
                 ep.episode.isCompleted ? 0 : ep.episode.progressMs,
           ),

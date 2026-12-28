@@ -12,6 +12,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/network/opensubtitles_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/subtitle_finder.dart';
 import '../settings/settings_provider.dart';
@@ -23,6 +24,9 @@ class PlaybackItem {
     required this.mediaId,
     this.subtitle,
     this.episodeId,
+    this.mediaType = 'movie',
+    this.seasonNumber,
+    this.episodeNumber,
     this.initialPositionMs = 0,
   });
 
@@ -31,6 +35,9 @@ class PlaybackItem {
   final String? subtitle;
   final int mediaId;
   final int? episodeId;
+  final String mediaType;
+  final int? seasonNumber;
+  final int? episodeNumber;
   final int initialPositionMs;
 }
 
@@ -173,6 +180,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _player,
       configuration: const VideoControllerConfiguration(
         enableHardwareAcceleration: true,
+        androidAttachSurfaceAfterVideoParameters: false,
       ),
     );
 
@@ -282,7 +290,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     try {
       final native = _player.platform;
       if (native is NativePlayer) {
-        await native.setProperty('hwdec', _hwDecodeEnabled ? 'auto-safe' : 'no');
+        // Use zero-copy Android MediaCodec HW decoding for smooth 60fps playback
+        await native.setProperty(
+          'hwdec',
+          _hwDecodeEnabled ? 'mediacodec' : 'no',
+        );
+        await native.setProperty('hwdec-codecs', 'all');
+        await native.setProperty('vd-lavc-fast', 'yes');
+        await native.setProperty('vd-lavc-threads', '4');
+        await native.setProperty('video-sync', 'audio');
+        await native.setProperty('interpolation', 'no');
+        await native.setProperty('demuxer-readahead-secs', '5');
         await native.setProperty('sub-auto', 'fuzzy');
         await native.setProperty('volume-max', '150');
         await native.setProperty(
@@ -774,24 +792,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     ).whenComplete(_restartHideTimer);
   }
 
-  Future<void> _showTracksSheet() async {
+  Future<void> _showAudioSheet() async {
     _hideTimer?.cancel();
 
     final audioTracks = _player.state.tracks.audio
         .where((t) => t.id != 'auto' && t.id != 'no')
         .toList();
-    final subtitleTracks = _player.state.tracks.subtitle
-        .where((t) => t.id != 'auto' && t.id != 'no')
-        .toList();
 
-    // Query libmpv's actual resolved aid/sid so auto-selected tracks show as checked
     String? mpvAid;
-    String? mpvSid;
     try {
       final native = _player.platform;
       if (native is NativePlayer) {
         mpvAid = await native.getProperty('aid');
-        mpvSid = await native.getProperty('sid');
       }
     } catch (_) {}
 
@@ -810,6 +822,331 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     } else if (audioTracks.isNotEmpty) {
       activeAudioId = audioTracks.first.id;
     }
+
+    final s = _s;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.audiotrack_rounded,
+                          color: AppTheme.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.audioTrack,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (audioTracks.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          s.defaultAudioTrack,
+                          style: const TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      )
+                    else
+                      for (final track in audioTracks)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            activeAudioId == track.id
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: AppTheme.accent,
+                          ),
+                          title: Text(
+                            track.title ??
+                                track.language ??
+                                s.audioTrackNumber(track.id),
+                          ),
+                          subtitle: (track.language != null &&
+                                  track.title != null &&
+                                  track.title != track.language)
+                              ? Text(
+                                  track.language!,
+                                  style: const TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                )
+                              : null,
+                          onTap: () {
+                            _player.setAudioTrack(track);
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ).whenComplete(_restartHideTimer);
+  }
+
+  Future<void> _showOpenSubtitlesSheet() async {
+    _hideTimer?.cancel();
+    final appLang = ref.read(settingsProvider).language.split('-').first;
+    var selectedLang =
+        OpenSubtitlesService.languages.containsKey(appLang) ? appLang : 'en';
+    var loading = true;
+    var downloadingId = '';
+    String? error;
+    List<OpenSubResult> results = [];
+
+    Future<void> runSearch(StateSetter setSheetState) async {
+      setSheetState(() {
+        loading = true;
+        error = null;
+      });
+      try {
+        final found =
+            await ref.read(openSubtitlesServiceProvider).searchSubtitles(
+                  videoPath: _currentItem.filePath,
+                  title: _currentItem.title,
+                  mediaType: _currentItem.mediaType,
+                  season: _currentItem.seasonNumber,
+                  episode: _currentItem.episodeNumber,
+                  langFilter: selectedLang,
+                );
+        setSheetState(() {
+          results = found;
+          loading = false;
+        });
+      } catch (e) {
+        setSheetState(() {
+          error = '$e';
+          loading = false;
+        });
+      }
+    }
+
+    var initialized = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            if (!initialized) {
+              initialized = true;
+              Future.microtask(() => runSearch(setSheetState));
+            }
+
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.cloud_download_outlined,
+                              color: AppTheme.accent),
+                          SizedBox(width: 8),
+                          Text(
+                            'OpenSubtitles',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final entry
+                                in OpenSubtitlesService.languages.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(entry.value.label),
+                                  selected: selectedLang == entry.key,
+                                  onSelected: (_) {
+                                    selectedLang = entry.key;
+                                    runSearch(setSheetState);
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: loading
+                            ? const Center(child: CircularProgressIndicator())
+                            : error != null
+                                ? Center(
+                                    child: Text(
+                                      error!,
+                                      style: const TextStyle(
+                                        color: AppTheme.danger,
+                                      ),
+                                    ),
+                                  )
+                                : results.isEmpty
+                                    ? Center(
+                                        child: Text(
+                                          _s.noResults,
+                                          style: const TextStyle(
+                                            color: AppTheme.textSecondary,
+                                          ),
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        itemCount: results.length,
+                                        separatorBuilder: (_, _) =>
+                                            const Divider(
+                                          height: 1,
+                                          color: AppTheme.divider,
+                                        ),
+                                        itemBuilder: (_, idx) {
+                                          final sub = results[idx];
+                                          final isDl = downloadingId == sub.id;
+                                          return ListTile(
+                                            dense: true,
+                                            contentPadding: EdgeInsets.zero,
+                                            leading: Icon(
+                                              sub.isHashMatch
+                                                  ? Icons.verified_rounded
+                                                  : Icons.subtitles_outlined,
+                                              color: sub.isHashMatch
+                                                  ? AppTheme.success
+                                                  : AppTheme.accent,
+                                            ),
+                                            title: Text(
+                                              '${sub.langLabel} #${idx + 1}${sub.isHashMatch ? ' • Tam Uyumlu' : ''}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            trailing: isDl
+                                                ? const SizedBox(
+                                                    width: 18,
+                                                    height: 18,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.download_rounded,
+                                                    color: AppTheme.accent,
+                                                  ),
+                                            onTap: isDl
+                                                ? null
+                                                : () async {
+                                                    setSheetState(
+                                                      () =>
+                                                          downloadingId = sub.id,
+                                                    );
+                                                    try {
+                                                      final savedPath = await ref
+                                                          .read(
+                                                            openSubtitlesServiceProvider,
+                                                          )
+                                                          .downloadSubtitle(
+                                                            sub: sub,
+                                                            videoPath:
+                                                                _currentItem
+                                                                    .filePath,
+                                                          );
+                                                      final refreshed =
+                                                          await SubtitleFinder
+                                                              .findForVideo(
+                                                        _currentItem.filePath,
+                                                      );
+                                                      if (mounted) {
+                                                        setState(() {
+                                                          _externalSubtitles =
+                                                              refreshed;
+                                                          _activeExternalSubPath =
+                                                              savedPath;
+                                                        });
+                                                        await _player
+                                                            .setSubtitleTrack(
+                                                          SubtitleTrack.uri(
+                                                            savedPath,
+                                                          ),
+                                                        );
+                                                      }
+                                                      if (ctx.mounted) {
+                                                        Navigator.pop(ctx);
+                                                      }
+                                                      _flashQuick(
+                                                        '${sub.langLabel} ✓',
+                                                      );
+                                                    } catch (e) {
+                                                      setSheetState(() {
+                                                        downloadingId = '';
+                                                        error = '$e';
+                                                      });
+                                                    }
+                                                  },
+                                          );
+                                        },
+                                      ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(_restartHideTimer);
+  }
+
+  Future<void> _showSubtitlesSheet() async {
+    _hideTimer?.cancel();
+
+    final subtitleTracks = _player.state.tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+
+    String? mpvSid;
+    try {
+      final native = _player.platform;
+      if (native is NativePlayer) {
+        mpvSid = await native.getProperty('sid');
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
 
     final stateSubId = _player.state.track.subtitle.id;
     String? activeSubId;
@@ -848,65 +1185,36 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          s.audioAndSubtitles,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Audio Tracks
-                        Text(
-                          s.audioTrack,
-                          style: const TextStyle(
-                            color: AppTheme.accent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (audioTracks.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Text(
-                              s.defaultAudioTrack,
-                              style: const TextStyle(
-                                color: AppTheme.textSecondary,
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.subtitles_outlined,
+                              color: AppTheme.accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.subtitle,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
-                          )
-                        else
-                          for (final track in audioTracks)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(
-                                activeAudioId == track.id
-                                    ? Icons.radio_button_checked
-                                    : Icons.radio_button_off,
-                                color: AppTheme.accent,
-                              ),
-                              title: Text(
-                                track.title ??
-                                    track.language ??
-                                    s.audioTrackNumber(track.id),
-                              ),
-                              onTap: () {
-                                _player.setAudioTrack(track);
+                            FilledButton.tonalIcon(
+                              onPressed: () {
                                 Navigator.pop(ctx);
+                                _showOpenSubtitlesSheet();
                               },
+                              icon: const Icon(
+                                Icons.cloud_download_outlined,
+                                size: 17,
+                              ),
+                              label: const Text('OpenSubtitles'),
                             ),
-
-                        const Divider(color: AppTheme.divider, height: 22),
-
-                        // Subtitles
-                        Text(
-                          s.subtitle,
-                          style: const TextStyle(
-                            color: AppTheme.accent,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          ],
                         ),
+                        const SizedBox(height: 10),
                         ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
@@ -1452,12 +1760,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: () => setState(() => _isLocked = true),
                         ),
                         IconButton(
-                          tooltip: s.audioAndSubtitles,
+                          tooltip: s.audioTrack,
+                          icon: const Icon(
+                            Icons.audiotrack_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed: _showAudioSheet,
+                        ),
+                        IconButton(
+                          tooltip: s.subtitle,
                           icon: const Icon(
                             Icons.subtitles_outlined,
                             color: Colors.white,
                           ),
-                          onPressed: _showTracksSheet,
+                          onPressed: _showSubtitlesSheet,
                         ),
                         IconButton(
                           tooltip: s.playerSettings,
