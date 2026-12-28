@@ -316,6 +316,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               trailing: TextButton(
                 onPressed: () async {
                   await ref.read(imageCacheServiceProvider).clearAllCache();
+                  await ref.read(appDatabaseProvider).clearAllImagePaths();
                   await _refreshCacheSize();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(

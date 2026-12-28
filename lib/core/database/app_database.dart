@@ -826,6 +826,28 @@ class AppDatabase extends _$AppDatabase {
     return removedImages;
   }
 
+  /// Clears all cached local image path references in the database so the next
+  /// scan will re-download artwork from TMDB.
+  Future<void> clearAllImagePaths() async {
+    await transaction(() async {
+      await update(mediaItems).write(
+        const MediaItemsCompanion(
+          posterLocalPath: Value(null),
+          backdropLocalPath: Value(null),
+        ),
+      );
+      await update(seasons).write(
+        const SeasonsCompanion(posterLocalPath: Value(null)),
+      );
+      await update(episodes).write(
+        const EpisodesCompanion(stillLocalPath: Value(null)),
+      );
+      await update(credits).write(
+        const CreditsCompanion(profileLocalPath: Value(null)),
+      );
+    });
+  }
+
   /// Collects every local image path currently referenced in the database.
   Future<Set<String>> getAllReferencedImagePaths() async {
     final refs = <String>{};

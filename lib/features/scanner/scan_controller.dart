@@ -96,8 +96,20 @@ class ScanController extends Notifier<ScanStatus> {
         },
       );
 
-      // Also ensure existing matched items have translations in the active language
+      // Re-download any cleared/missing artwork and ensure active language translations
       if (!syncResult.networkFailed) {
+        await sync.restoreMissingArtwork(
+          onProgress: (completed, total, title) {
+            state = state.copyWith(
+              isBusy: true,
+              stage: s.downloadingTmdb(completed, total),
+              currentItem: title,
+              completed: completed,
+              total: total,
+            );
+          },
+        );
+
         final activeLang = ref.read(settingsProvider).language;
         await sync.syncMissingTranslationsForLanguage(
           activeLang,

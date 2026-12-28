@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart';
@@ -208,6 +209,66 @@ class MetadataSyncService {
     final refs = await _db.getAllReferencedImagePaths();
     await _imageCache.pruneOrphanImages(refs);
     return ok;
+  }
+
+  /// Re-downloads artwork (posters, backdrops, stills, profiles) for matched items
+  /// whose local cached image files were cleared or deleted from disk.
+  Future<int> restoreMissingArtwork({
+    MetadataProgressCallback? onProgress,
+  }) async {
+    if (!await _hasNetwork()) return 0;
+
+    final matchedItems = await (_db.select(_db.mediaItems)
+          ..where((t) => t.tmdbId.isNotNull()))
+        .get();
+    if (matchedItems.isEmpty) return 0;
+
+    final missing = <MediaItem>[];
+    for (final item in matchedItems) {
+      final posterMissing = item.posterLocalPath == null ||
+          !File(item.posterLocalPath!).existsSync();
+      final backdropMissing = item.backdropLocalPath == null ||
+          !File(item.backdropLocalPath!).existsSync();
+      if (posterMissing || backdropMissing) {
+        missing.add(item);
+      }
+    }
+    if (missing.isEmpty) return 0;
+
+    final queue = Queue<MediaItem>.from(missing);
+    final total = missing.length;
+    var completed = 0;
+    var restored = 0;
+    var aborted = false;
+
+    const concurrency = 2;
+    final workers = List.generate(concurrency, (_) async {
+      while (queue.isNotEmpty && !aborted) {
+        if (!await _hasNetwork()) {
+          aborted = true;
+          break;
+        }
+        final item = queue.removeFirst();
+        onProgress?.call(completed, total, item.parsedTitle);
+        try {
+          final ok = await hydrateMediaWithTmdbId(
+            mediaId: item.id,
+            tmdbId: item.tmdbId!,
+            type: item.type,
+            matchStatus: item.matchStatus,
+          );
+          if (ok) restored++;
+        } on NetworkUnreachableException {
+          aborted = true;
+          break;
+        }
+        completed++;
+        onProgress?.call(completed, total, item.parsedTitle);
+      }
+    });
+
+    await Future.wait(workers);
+    return restored;
   }
 
   /// Fetches missing translations and language-specific posters for [langCode]
