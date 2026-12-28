@@ -20,28 +20,16 @@
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="screenshots/library.png" alt="Library" />
-      <br /><sub><b>Library &amp; Categories</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="screenshots/details.png" alt="Details" />
-      <br /><sub><b>Series &amp; Movie Details</b></sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="screenshots/player.png" alt="Video Player" />
-      <br /><sub><b>libmpv Video Player &amp; Subtitles</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="screenshots/settings.png" alt="Settings" />
-      <br /><sub><b>Settings &amp; Languages</b></sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="screenshots/library.jpg" alt="Library &amp; Categories" width="24%" />
+  <img src="screenshots/details.jpg" alt="Series &amp; Movie Details" width="24%" />
+  <img src="screenshots/episodes.jpg" alt="Episodes &amp; Cast" width="24%" />
+  <img src="screenshots/settings.jpg" alt="Settings &amp; Languages" width="24%" />
+</p>
+
+<p align="center">
+  <img src="screenshots/player.jpg" alt="libmpv Video Player &amp; Subtitles" width="98%" />
+</p>
 
 ---
 
