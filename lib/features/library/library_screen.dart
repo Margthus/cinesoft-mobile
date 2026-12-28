@@ -299,13 +299,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         ),
                       ),
 
-                    // Poster Grid
+                    // Responsive Poster Grid (3 columns portrait, 5-6 columns landscape/tablet)
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
                       sliver: SliverGrid(
                         gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 155,
                           childAspectRatio: 0.58,
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 12,
