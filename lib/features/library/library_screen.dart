@@ -27,6 +27,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _searching = false;
   String _searchQuery = '';
   String? _typeFilter; // null | 'movie' | 'series'
+  bool _animeOnly = false;
   String? _matchFilter; // null | 'unmatched'
   int? _genreFilter;
   _LibrarySort _sort = _LibrarySort.recent;
@@ -94,6 +95,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     final hasFilter = _searchQuery.isNotEmpty ||
         _typeFilter != null ||
+        _animeOnly ||
         _matchFilter != null ||
         _genreFilter != null;
 
@@ -104,6 +106,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             preferredLang: settings.language,
             fallbackLang: settings.fallbackLanguage,
             typeFilter: _typeFilter,
+            animeOnly: _animeOnly ? true : null,
             genreFilter: _genreFilter,
             matchStatusFilter: _matchFilter,
             searchQuery: _searchQuery,
@@ -111,22 +114,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           builder: (context, snapshot) {
             final rawItems = snapshot.data ?? [];
             final items = _applySort(rawItems);
-
-            // Pick a featured hero item (prefer one with a local backdrop & high rating)
-            LocalizedMediaItem? heroItem;
-            if (!hasFilter && items.isNotEmpty) {
-              final withBackdrop = items.where(
-                (m) =>
-                    m.item.backdropLocalPath != null &&
-                    File(m.item.backdropLocalPath!).existsSync(),
-              );
-              if (withBackdrop.isNotEmpty) {
-                heroItem = withBackdrop.reduce(
-                  (a, b) =>
-                      (a.item.rating ?? 0) >= (b.item.rating ?? 0) ? a : b,
-                );
-              }
-            }
 
             return Column(
               children: [
@@ -140,24 +127,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           width: 34,
                           height: 34,
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [Color(0xFFFFB74D), Color(0xFFE67E22)],
-                            ),
                             borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.12),
+                            ),
                             boxShadow: [
                               BoxShadow(
-                                color: AppTheme.accent.withValues(alpha: 0.30),
+                                color: AppTheme.accent.withValues(alpha: 0.22),
                                 blurRadius: 10,
                                 offset: const Offset(0, 3),
                               ),
                             ],
                           ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            color: Color(0xFF101318),
-                            size: 22,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: Image.asset(
+                              'assets/icon/raf_icon.png',
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -353,6 +340,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         selected: !hasFilter,
                         onTap: () => setState(() {
                           _typeFilter = null;
+                          _animeOnly = false;
                           _matchFilter = null;
                           _genreFilter = null;
                         }),
@@ -360,21 +348,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       _FilterPill(
                         label: 'Filmler',
                         icon: Icons.movie_outlined,
-                        selected: _typeFilter == 'movie',
+                        selected: _typeFilter == 'movie' && !_animeOnly,
                         onTap: () => setState(() {
                           _typeFilter =
                               _typeFilter == 'movie' ? null : 'movie';
+                          _animeOnly = false;
                           _matchFilter = null;
                         }),
                       ),
                       _FilterPill(
                         label: 'Diziler',
                         icon: Icons.tv_rounded,
-                        selected: _typeFilter == 'series',
+                        selected: _typeFilter == 'series' && !_animeOnly,
                         onTap: () => setState(() {
                           _typeFilter =
                               _typeFilter == 'series' ? null : 'series';
+                          _animeOnly = false;
                           _matchFilter = null;
+                        }),
+                      ),
+                      _FilterPill(
+                        label: 'Animeler',
+                        icon: Icons.auto_awesome_rounded,
+                        selected: _animeOnly,
+                        onTap: () => setState(() {
+                          _animeOnly = !_animeOnly;
+                          if (_animeOnly) {
+                            _typeFilter = null;
+                            _matchFilter = null;
+                          }
                         }),
                       ),
                       _FilterPill(
@@ -386,6 +388,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               ? null
                               : 'unmatched';
                           _typeFilter = null;
+                          _animeOnly = false;
                         }),
                       ),
                       FutureBuilder<Set<int>>(
@@ -426,25 +429,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             )
                           : CustomScrollView(
                               slivers: [
-                                // Featured Hero Spotlight Card
-                                if (heroItem != null)
-                                  SliverToBoxAdapter(
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        10,
-                                        14,
-                                        6,
-                                      ),
-                                      child: _HeroSpotlightCard(
-                                        media: heroItem,
-                                        langCode: settings.language,
-                                        onTap: () =>
-                                            _openDetails(heroItem!.item.id),
-                                      ),
-                                    ),
-                                  ),
-
                                 // Continue Watching strip (toggleable)
                                 if (settings.showContinueWatching && !hasFilter)
                                   SliverToBoxAdapter(
@@ -608,224 +592,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       context,
       MaterialPageRoute<void>(
         builder: (_) => DetailsScreen(mediaId: mediaId),
-      ),
-    );
-  }
-}
-
-class _HeroSpotlightCard extends StatelessWidget {
-  const _HeroSpotlightCard({
-    required this.media,
-    required this.langCode,
-    required this.onTap,
-  });
-
-  final LocalizedMediaItem media;
-  final String langCode;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final item = media.item;
-    final isLandscape =
-        MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
-    final heroHeight = isLandscape ? 210.0 : 225.0;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: heroHeight,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.10),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(17),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (item.backdropLocalPath != null)
-                Image.file(
-                  File(item.backdropLocalPath!),
-                  fit: BoxFit.cover,
-                ),
-              // Rich cinematic gradient scrim
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0x220B0D12),
-                      Color(0x880B0D12),
-                      Color(0xF00B0D12),
-                    ],
-                    stops: [0.0, 0.45, 1.0],
-                  ),
-                ),
-              ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [Color(0xAA0B0D12), Colors.transparent],
-                    stops: [0.0, 0.7],
-                  ),
-                ),
-              ),
-
-              // Top-left Featured badge
-              Positioned(
-                top: 12,
-                left: 14,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppTheme.accent.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome,
-                        size: 12,
-                        color: AppTheme.accent,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        item.type == 'series' ? 'Öne Çıkan Dizi' : 'Öne Çıkan Film',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Bottom Info + Play CTA
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 14,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            media.displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 21,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.3,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (item.rating != null && item.rating! > 0)
-                                Text(
-                                  '★ ${item.rating!.toStringAsFixed(1)}',
-                                  style: const TextStyle(
-                                    color: AppTheme.accent,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              if (item.year != null)
-                                Text(
-                                  '${item.year}',
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              if (media.genreIds.isNotEmpty)
-                                Text(
-                                  media.genreIds
-                                      .take(2)
-                                      .map((g) =>
-                                          AppConstants.genreName(g, langCode))
-                                      .join(' • '),
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          if (media.overview.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              media.overview,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                height: 1.35,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.accent,
-                        foregroundColor: const Color(0xFF101318),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: onTap,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                      label: const Text(
-                        'İzle',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

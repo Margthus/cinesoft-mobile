@@ -288,6 +288,21 @@ class $MediaItemsTable extends MediaItems
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _isAnimeMeta = const VerificationMeta(
+    'isAnime',
+  );
+  @override
+  late final GeneratedColumn<bool> isAnime = GeneratedColumn<bool>(
+    'is_anime',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_anime" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _matchStatusMeta = const VerificationMeta(
     'matchStatus',
   );
@@ -488,6 +503,7 @@ class $MediaItemsTable extends MediaItems
     id,
     tmdbId,
     type,
+    isAnime,
     matchStatus,
     filePath,
     fileSize,
@@ -534,6 +550,12 @@ class $MediaItemsTable extends MediaItems
       );
     } else if (isInserting) {
       context.missing(_typeMeta);
+    }
+    if (data.containsKey('is_anime')) {
+      context.handle(
+        _isAnimeMeta,
+        isAnime.isAcceptableOrUnknown(data['is_anime']!, _isAnimeMeta),
+      );
     }
     if (data.containsKey('match_status')) {
       context.handle(
@@ -684,6 +706,10 @@ class $MediaItemsTable extends MediaItems
         DriftSqlType.string,
         data['${effectivePrefix}type'],
       )!,
+      isAnime: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_anime'],
+      )!,
       matchStatus: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}match_status'],
@@ -768,6 +794,9 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
   /// 'movie' | 'series'
   final String type;
 
+  /// True when detected as Japanese animation (TMDB genre 16 + original_language 'ja').
+  final bool isAnime;
+
   /// 'pending' | 'matched' | 'unmatched' | 'manual'
   final String matchStatus;
 
@@ -798,6 +827,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
     required this.id,
     this.tmdbId,
     required this.type,
+    required this.isAnime,
     required this.matchStatus,
     this.filePath,
     this.fileSize,
@@ -824,6 +854,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
       map['tmdb_id'] = Variable<int>(tmdbId);
     }
     map['type'] = Variable<String>(type);
+    map['is_anime'] = Variable<bool>(isAnime);
     map['match_status'] = Variable<String>(matchStatus);
     if (!nullToAbsent || filePath != null) {
       map['file_path'] = Variable<String>(filePath);
@@ -869,6 +900,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
           ? const Value.absent()
           : Value(tmdbId),
       type: Value(type),
+      isAnime: Value(isAnime),
       matchStatus: Value(matchStatus),
       filePath: filePath == null && nullToAbsent
           ? const Value.absent()
@@ -914,6 +946,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
       id: serializer.fromJson<int>(json['id']),
       tmdbId: serializer.fromJson<int?>(json['tmdbId']),
       type: serializer.fromJson<String>(json['type']),
+      isAnime: serializer.fromJson<bool>(json['isAnime']),
       matchStatus: serializer.fromJson<String>(json['matchStatus']),
       filePath: serializer.fromJson<String?>(json['filePath']),
       fileSize: serializer.fromJson<int?>(json['fileSize']),
@@ -942,6 +975,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
       'id': serializer.toJson<int>(id),
       'tmdbId': serializer.toJson<int?>(tmdbId),
       'type': serializer.toJson<String>(type),
+      'isAnime': serializer.toJson<bool>(isAnime),
       'matchStatus': serializer.toJson<String>(matchStatus),
       'filePath': serializer.toJson<String?>(filePath),
       'fileSize': serializer.toJson<int?>(fileSize),
@@ -966,6 +1000,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
     int? id,
     Value<int?> tmdbId = const Value.absent(),
     String? type,
+    bool? isAnime,
     String? matchStatus,
     Value<String?> filePath = const Value.absent(),
     Value<int?> fileSize = const Value.absent(),
@@ -987,6 +1022,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
     id: id ?? this.id,
     tmdbId: tmdbId.present ? tmdbId.value : this.tmdbId,
     type: type ?? this.type,
+    isAnime: isAnime ?? this.isAnime,
     matchStatus: matchStatus ?? this.matchStatus,
     filePath: filePath.present ? filePath.value : this.filePath,
     fileSize: fileSize.present ? fileSize.value : this.fileSize,
@@ -1016,6 +1052,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
       id: data.id.present ? data.id.value : this.id,
       tmdbId: data.tmdbId.present ? data.tmdbId.value : this.tmdbId,
       type: data.type.present ? data.type.value : this.type,
+      isAnime: data.isAnime.present ? data.isAnime.value : this.isAnime,
       matchStatus: data.matchStatus.present
           ? data.matchStatus.value
           : this.matchStatus,
@@ -1062,6 +1099,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
           ..write('id: $id, ')
           ..write('tmdbId: $tmdbId, ')
           ..write('type: $type, ')
+          ..write('isAnime: $isAnime, ')
           ..write('matchStatus: $matchStatus, ')
           ..write('filePath: $filePath, ')
           ..write('fileSize: $fileSize, ')
@@ -1084,10 +1122,11 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     tmdbId,
     type,
+    isAnime,
     matchStatus,
     filePath,
     fileSize,
@@ -1105,7 +1144,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
     lastSeenScanId,
     createdAt,
     updatedAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1113,6 +1152,7 @@ class MediaItem extends DataClass implements Insertable<MediaItem> {
           other.id == this.id &&
           other.tmdbId == this.tmdbId &&
           other.type == this.type &&
+          other.isAnime == this.isAnime &&
           other.matchStatus == this.matchStatus &&
           other.filePath == this.filePath &&
           other.fileSize == this.fileSize &&
@@ -1136,6 +1176,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
   final Value<int> id;
   final Value<int?> tmdbId;
   final Value<String> type;
+  final Value<bool> isAnime;
   final Value<String> matchStatus;
   final Value<String?> filePath;
   final Value<int?> fileSize;
@@ -1157,6 +1198,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
     this.id = const Value.absent(),
     this.tmdbId = const Value.absent(),
     this.type = const Value.absent(),
+    this.isAnime = const Value.absent(),
     this.matchStatus = const Value.absent(),
     this.filePath = const Value.absent(),
     this.fileSize = const Value.absent(),
@@ -1179,6 +1221,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
     this.id = const Value.absent(),
     this.tmdbId = const Value.absent(),
     required String type,
+    this.isAnime = const Value.absent(),
     this.matchStatus = const Value.absent(),
     this.filePath = const Value.absent(),
     this.fileSize = const Value.absent(),
@@ -1202,6 +1245,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
     Expression<int>? id,
     Expression<int>? tmdbId,
     Expression<String>? type,
+    Expression<bool>? isAnime,
     Expression<String>? matchStatus,
     Expression<String>? filePath,
     Expression<int>? fileSize,
@@ -1224,6 +1268,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
       if (id != null) 'id': id,
       if (tmdbId != null) 'tmdb_id': tmdbId,
       if (type != null) 'type': type,
+      if (isAnime != null) 'is_anime': isAnime,
       if (matchStatus != null) 'match_status': matchStatus,
       if (filePath != null) 'file_path': filePath,
       if (fileSize != null) 'file_size': fileSize,
@@ -1248,6 +1293,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
     Value<int>? id,
     Value<int?>? tmdbId,
     Value<String>? type,
+    Value<bool>? isAnime,
     Value<String>? matchStatus,
     Value<String?>? filePath,
     Value<int?>? fileSize,
@@ -1270,6 +1316,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
       id: id ?? this.id,
       tmdbId: tmdbId ?? this.tmdbId,
       type: type ?? this.type,
+      isAnime: isAnime ?? this.isAnime,
       matchStatus: matchStatus ?? this.matchStatus,
       filePath: filePath ?? this.filePath,
       fileSize: fileSize ?? this.fileSize,
@@ -1301,6 +1348,9 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
     }
     if (type.present) {
       map['type'] = Variable<String>(type.value);
+    }
+    if (isAnime.present) {
+      map['is_anime'] = Variable<bool>(isAnime.value);
     }
     if (matchStatus.present) {
       map['match_status'] = Variable<String>(matchStatus.value);
@@ -1362,6 +1412,7 @@ class MediaItemsCompanion extends UpdateCompanion<MediaItem> {
           ..write('id: $id, ')
           ..write('tmdbId: $tmdbId, ')
           ..write('type: $type, ')
+          ..write('isAnime: $isAnime, ')
           ..write('matchStatus: $matchStatus, ')
           ..write('filePath: $filePath, ')
           ..write('fileSize: $fileSize, ')
@@ -4680,6 +4731,7 @@ typedef $$MediaItemsTableCreateCompanionBuilder = MediaItemsCompanion Function({
   Value<int> id,
   Value<int?> tmdbId,
   required String type,
+  Value<bool> isAnime,
   Value<String> matchStatus,
   Value<String?> filePath,
   Value<int?> fileSize,
@@ -4702,6 +4754,7 @@ typedef $$MediaItemsTableUpdateCompanionBuilder = MediaItemsCompanion Function({
   Value<int> id,
   Value<int?> tmdbId,
   Value<String> type,
+  Value<bool> isAnime,
   Value<String> matchStatus,
   Value<String?> filePath,
   Value<int?> fileSize,
@@ -4843,6 +4896,11 @@ class $$MediaItemsTableFilterComposer
 
   ColumnFilters<String> get type => $composableBuilder(
     column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isAnime => $composableBuilder(
+    column: $table.isAnime,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5081,6 +5139,11 @@ class $$MediaItemsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isAnime => $composableBuilder(
+    column: $table.isAnime,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get matchStatus => $composableBuilder(
     column: $table.matchStatus,
     builder: (column) => ColumnOrderings(column),
@@ -5184,6 +5247,9 @@ class $$MediaItemsTableAnnotationComposer
 
   GeneratedColumn<String> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
+
+  GeneratedColumn<bool> get isAnime =>
+      $composableBuilder(column: $table.isAnime, builder: (column) => column);
 
   GeneratedColumn<String> get matchStatus => $composableBuilder(
     column: $table.matchStatus,
@@ -5420,6 +5486,7 @@ class $$MediaItemsTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<int?> tmdbId = const Value.absent(),
                 Value<String> type = const Value.absent(),
+                Value<bool> isAnime = const Value.absent(),
                 Value<String> matchStatus = const Value.absent(),
                 Value<String?> filePath = const Value.absent(),
                 Value<int?> fileSize = const Value.absent(),
@@ -5441,6 +5508,7 @@ class $$MediaItemsTableTableManager
                 id: id,
                 tmdbId: tmdbId,
                 type: type,
+                isAnime: isAnime,
                 matchStatus: matchStatus,
                 filePath: filePath,
                 fileSize: fileSize,
@@ -5464,6 +5532,7 @@ class $$MediaItemsTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<int?> tmdbId = const Value.absent(),
                 required String type,
+                Value<bool> isAnime = const Value.absent(),
                 Value<String> matchStatus = const Value.absent(),
                 Value<String?> filePath = const Value.absent(),
                 Value<int?> fileSize = const Value.absent(),
@@ -5485,6 +5554,7 @@ class $$MediaItemsTableTableManager
                 id: id,
                 tmdbId: tmdbId,
                 type: type,
+                isAnime: isAnime,
                 matchStatus: matchStatus,
                 filePath: filePath,
                 fileSize: fileSize,

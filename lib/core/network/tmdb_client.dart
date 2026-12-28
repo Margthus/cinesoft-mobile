@@ -58,6 +58,7 @@ class TmdbMediaDetailDto {
     required this.tagline,
     required this.genreIds,
     required this.credits,
+    this.originalLanguage,
     this.year,
     this.runtime,
     this.rating,
@@ -70,6 +71,7 @@ class TmdbMediaDetailDto {
   final String title;
   final String overview;
   final String tagline;
+  final String? originalLanguage;
   final int? year;
   final int? runtime;
   final double? rating;
@@ -77,6 +79,10 @@ class TmdbMediaDetailDto {
   final String? backdropPath;
   final List<int> genreIds;
   final List<TmdbCreditDto> credits;
+
+  /// Standard Plex/Jellyfin heuristic: TMDB Animation (16) + Japanese origin.
+  bool get isAnime =>
+      genreIds.contains(16) && (originalLanguage?.toLowerCase() == 'ja');
 }
 
 class TmdbEpisodeDto {
@@ -408,6 +414,7 @@ class TmdbClient {
       title: title,
       overview: (data['overview'] ?? '').toString().trim(),
       tagline: (data['tagline'] ?? '').toString().trim(),
+      originalLanguage: data['original_language']?.toString(),
       year: year,
       runtime: runtime,
       rating: (data['vote_average'] is num)

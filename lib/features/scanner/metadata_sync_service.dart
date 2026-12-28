@@ -258,6 +258,9 @@ class MetadataSyncService {
       MediaItemsCompanion(
         tmdbId: Value(tmdbId),
         type: Value(type),
+        isAnime: Value(
+          primaryDetail.isAnime || (fallbackDetail?.isAnime ?? false),
+        ),
         matchStatus: Value(matchStatus),
         year: Value(primaryDetail.year ?? fallbackDetail?.year),
         runtime: Value(primaryDetail.runtime ?? fallbackDetail?.runtime),

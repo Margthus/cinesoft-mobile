@@ -16,6 +16,9 @@ class MediaItems extends Table {
   /// 'movie' | 'series'
   TextColumn get type => text()();
 
+  /// True when detected as Japanese animation (TMDB genre 16 + original_language 'ja').
+  BoolColumn get isAnime => boolean().withDefault(const Constant(false))();
+
   /// 'pending' | 'matched' | 'unmatched' | 'manual'
   TextColumn get matchStatus => text().withDefault(const Constant('pending'))();
 

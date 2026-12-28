@@ -87,13 +87,18 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
           await _createIndexesAndFts();
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(mediaItems, mediaItems.isAnime);
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -200,6 +205,7 @@ class AppDatabase extends _$AppDatabase {
     required String preferredLang,
     String fallbackLang = 'en-US',
     String? typeFilter,
+    bool? animeOnly,
     int? genreFilter,
     String? matchStatusFilter,
     String? searchQuery,
@@ -215,6 +221,7 @@ class AppDatabase extends _$AppDatabase {
         preferredLang: preferredLang,
         fallbackLang: fallbackLang,
         typeFilter: typeFilter,
+        animeOnly: animeOnly,
         genreFilter: genreFilter,
         matchStatusFilter: matchStatusFilter,
         searchQuery: searchQuery,
@@ -226,6 +233,7 @@ class AppDatabase extends _$AppDatabase {
     required String preferredLang,
     String fallbackLang = 'en-US',
     String? typeFilter,
+    bool? animeOnly,
     int? genreFilter,
     String? matchStatusFilter,
     String? searchQuery,
@@ -244,6 +252,9 @@ class AppDatabase extends _$AppDatabase {
 
     if (typeFilter != null) {
       itemsQuery.where((t) => t.type.equals(typeFilter));
+    }
+    if (animeOnly == true) {
+      itemsQuery.where((t) => t.isAnime.equals(true));
     }
     if (matchStatusFilter != null) {
       itemsQuery.where((t) => t.matchStatus.equals(matchStatusFilter));
