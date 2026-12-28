@@ -12,6 +12,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/subtitle_finder.dart';
+import '../settings/settings_provider.dart';
 
 class PlaybackItem {
   const PlaybackItem({
@@ -31,6 +32,21 @@ class PlaybackItem {
   final int initialPositionMs;
 }
 
+enum _AspectMode {
+  fit('Sığdır', BoxFit.contain, null),
+  crop('Doldur', BoxFit.cover, null),
+  fill('Esnet', BoxFit.fill, null),
+  ratio169('16:9', BoxFit.contain, 16 / 9),
+  ratio43('4:3', BoxFit.contain, 4 / 3);
+
+  const _AspectMode(this.label, this.boxFit, this.aspectRatio);
+  final String label;
+  final BoxFit boxFit;
+  final double? aspectRatio;
+}
+
+enum _ActiveGesture { none, brightness, volume, seek }
+
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
     super.key,
@@ -46,36 +62,60 @@ class PlayerScreen extends ConsumerStatefulWidget {
 }
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
+  static const _brightnessChannel = MethodChannel('com.raf.raf/brightness');
+  static const _kSubSize = 'player.subtitleSize';
+  static const _kSubBottomPad = 'player.subtitleBottomPad';
+  static const _kSubColorIdx = 'player.subtitleColorIdx';
+
+  static const _subColors = <({String name, Color color})>[
+    (name: 'Beyaz', color: Colors.white),
+    (name: 'Sarı', color: Color(0xFFFFE066)),
+    (name: 'Turkuaz', color: Color(0xFF7DD3FC)),
+  ];
+
   late final Player _player;
   late final VideoController _controller;
 
   late int _currentIndex;
   PlaybackItem get _currentItem => widget.queue[_currentIndex];
+  bool get _hasPrevious => _currentIndex > 0;
   bool get _hasNext => _currentIndex + 1 < widget.queue.length;
 
   bool _showControls = true;
   bool _isLocked = false;
+  bool _isLandscape = true;
+  bool _showRemainingTime = false;
   Timer? _hideTimer;
   Timer? _progressSaveTimer;
+  Timer? _sleepTimer;
+  int? _sleepMinutesRemaining;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = false;
   double _playbackSpeed = 1.0;
-  BoxFit _videoFit = BoxFit.contain;
+  _AspectMode _aspectMode = _AspectMode.fit;
+  bool _hwDecodeEnabled = true;
+  bool _stereoDownmix = true;
 
-  // Gesture feedback
-  double _brightnessOverlay = 0.0; // 0 = full bright, 0.75 = dimmest
-  double _volume = 100.0;
-  String? _gestureIndicator;
-  Timer? _gestureTimer;
+  // Gestures
+  double _brightness = 0.5;
+  double _volume = 100.0; // 0..150 (150% boost)
+  _ActiveGesture _activeGesture = _ActiveGesture.none;
+  double _gestureStartX = 0;
+  Duration _seekStartPos = Duration.zero;
+  Duration? _seekPreviewPos;
+  String? _quickFeedback;
+  Timer? _feedbackTimer;
 
-  // Tracks & subtitles
+  // Tracks & Subtitles
   List<ExternalSubtitleFile> _externalSubtitles = [];
   String? _activeExternalSubPath;
   double _subtitleDelaySec = 0.0;
-  double _subtitleFontSize = 24.0;
+  double _subtitleFontSize = 34.0;
+  double _subtitleBottomPadding = 32.0;
+  int _subtitleColorIndex = 0;
   bool _initialSeekDone = false;
 
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -85,6 +125,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     super.initState();
     _currentIndex = widget.initialIndex;
 
+    final prefs = ref.read(sharedPreferencesProvider);
+    _subtitleFontSize = prefs.getDouble(_kSubSize) ?? 34.0;
+    _subtitleBottomPadding = prefs.getDouble(_kSubBottomPad) ?? 32.0;
+    _subtitleColorIndex =
+        (prefs.getInt(_kSubColorIdx) ?? 0).clamp(0, _subColors.length - 1);
+
     _player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
@@ -93,9 +139,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _controller = VideoController(_player);
 
     _enterFullscreenLandscape();
+    _initBrightness();
     _configureMpvProperties();
     _bindStreams();
     _openCurrentItem();
+  }
+
+  Future<void> _initBrightness() async {
+    try {
+      final val = await _brightnessChannel.invokeMethod<double>('getBrightness');
+      if (val != null && mounted) {
+        setState(() => _brightness = val.clamp(0.01, 1.0));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _applyBrightness(double value) async {
+    _brightness = value.clamp(0.01, 1.0);
+    try {
+      await _brightnessChannel.invokeMethod<void>(
+        'setBrightness',
+        {'value': _brightness},
+      );
+    } catch (_) {}
   }
 
   Future<void> _enterFullscreenLandscape() async {
@@ -107,7 +173,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     ]);
   }
 
+  Future<void> _toggleOrientation() async {
+    _isLandscape = !_isLandscape;
+    if (_isLandscape) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      _flashQuick('Yatay Mod');
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+      _flashQuick('Dikey Mod');
+    }
+    if (mounted) setState(() {});
+    _restartHideTimer();
+  }
+
   Future<void> _exitFullscreenLandscape() async {
+    try {
+      await _brightnessChannel.invokeMethod<void>('resetBrightness');
+    } catch (_) {}
     await WakelockPlus.disable();
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     await SystemChrome.setPreferredOrientations([
@@ -122,8 +209,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     try {
       final native = _player.platform;
       if (native is NativePlayer) {
-        await native.setProperty('hwdec', 'auto-safe');
+        await native.setProperty('hwdec', _hwDecodeEnabled ? 'auto-safe' : 'no');
         await native.setProperty('sub-auto', 'fuzzy');
+        await native.setProperty('volume-max', '150');
+        await native.setProperty(
+          'audio-channels',
+          _stereoDownmix ? 'stereo' : 'auto-safe',
+        );
+        await _syncMpvSubScale();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _syncMpvSubScale() async {
+    try {
+      final native = _player.platform;
+      if (native is NativePlayer) {
+        // Scale ASS/embedded subtitles proportionally to the user's chosen size
+        final scale = (_subtitleFontSize / 26.0).clamp(0.6, 2.2);
+        await native.setProperty('sub-scale', scale.toStringAsFixed(2));
       }
     } catch (_) {}
   }
@@ -171,13 +275,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (completed) {
           _saveProgressNow(forceCompleted: true);
           if (_hasNext) {
-            _playNextEpisode();
+            _playEpisodeAt(_currentIndex + 1);
           }
         }
       }),
     );
 
-    // Throttled progress persistence every 10 seconds
     _progressSaveTimer = Timer.periodic(
       const Duration(seconds: 10),
       (_) => _saveProgressNow(),
@@ -201,16 +304,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
     await _player.open(Media(_currentItem.filePath), play: true);
     await _player.setRate(_playbackSpeed);
+    await _player.setVolume(_volume);
 
-    // Discover external subtitles (.srt/.ass/.vtt) in same folder & Subs/
     final extSubs = await SubtitleFinder.findForVideo(_currentItem.filePath);
     if (!mounted) return;
     setState(() => _externalSubtitles = extSubs);
 
-    // Auto-select Turkish external subtitle if found and no embedded sub is active
     if (extSubs.isNotEmpty) {
-      final preferred = extSubs.first;
-      await _selectExternalSubtitle(preferred);
+      await _selectExternalSubtitle(extSubs.first);
     }
 
     _restartHideTimer();
@@ -228,10 +329,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     try {
       final native = _player.platform;
       if (native is NativePlayer) {
-        await native.setProperty('sub-delay', _subtitleDelaySec.toStringAsFixed(2));
+        await native.setProperty(
+          'sub-delay',
+          _subtitleDelaySec.toStringAsFixed(2),
+        );
       }
     } catch (_) {}
     if (mounted) setState(() {});
+  }
+
+  Future<void> _saveSubtitlePrefs() async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setDouble(_kSubSize, _subtitleFontSize);
+    await prefs.setDouble(_kSubBottomPad, _subtitleBottomPadding);
+    await prefs.setInt(_kSubColorIdx, _subtitleColorIndex);
+    await _syncMpvSubScale();
   }
 
   Future<void> _saveProgressNow({bool forceCompleted = false}) async {
@@ -262,11 +374,38 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
-  Future<void> _playNextEpisode() async {
-    if (!_hasNext) return;
+  Future<void> _playEpisodeAt(int index) async {
+    if (index < 0 || index >= widget.queue.length || index == _currentIndex) {
+      return;
+    }
     await _saveProgressNow();
-    setState(() => _currentIndex++);
+    setState(() => _currentIndex = index);
     await _openCurrentItem();
+  }
+
+  void _setSleepTimer(int? minutes) {
+    _sleepTimer?.cancel();
+    if (minutes == null) {
+      setState(() => _sleepMinutesRemaining = null);
+      _flashQuick('Uyku zamanlayıcı kapalı');
+      return;
+    }
+    setState(() => _sleepMinutesRemaining = minutes);
+    _flashQuick('Uyku zamanlayıcı: $minutes dk');
+    _sleepTimer = Timer.periodic(const Duration(minutes: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final left = (_sleepMinutesRemaining ?? 1) - 1;
+      if (left <= 0) {
+        t.cancel();
+        _player.pause();
+        setState(() => _sleepMinutesRemaining = null);
+      } else {
+        setState(() => _sleepMinutesRemaining = left);
+      }
+    });
   }
 
   void _restartHideTimer() {
@@ -284,45 +423,279 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (_showControls) _restartHideTimer();
   }
 
-  void _flashGesture(String text) {
-    _gestureTimer?.cancel();
-    setState(() => _gestureIndicator = text);
-    _gestureTimer = Timer(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _gestureIndicator = null);
+  void _flashQuick(String text) {
+    _feedbackTimer?.cancel();
+    setState(() => _quickFeedback = text);
+    _feedbackTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _quickFeedback = null);
     });
   }
 
   void _seekRelative(int seconds) {
-    final targetMs = (_position.inMilliseconds + seconds * 1000)
-        .clamp(0, _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 1 << 30);
+    final maxMs =
+        _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 1 << 30;
+    final targetMs = (_position.inMilliseconds + seconds * 1000).clamp(0, maxMs);
     _player.seek(Duration(milliseconds: targetMs));
     _saveProgressNow();
-    _flashGesture(seconds > 0 ? '+${seconds}s' : '${seconds}s');
+    _flashQuick(seconds > 0 ? '+${seconds}s' : '${seconds}s');
   }
 
-  void _cycleAspectFit() {
-    setState(() {
-      if (_videoFit == BoxFit.contain) {
-        _videoFit = BoxFit.cover;
-        _flashGesture('Doldur (Crop)');
-      } else if (_videoFit == BoxFit.cover) {
-        _videoFit = BoxFit.fill;
-        _flashGesture('Esnet (Fill)');
-      } else {
-        _videoFit = BoxFit.contain;
-        _flashGesture('Sığdır (Fit)');
-      }
-    });
+  void _cycleAspectMode() {
+    const modes = _AspectMode.values;
+    final next = modes[(modes.indexOf(_aspectMode) + 1) % modes.length];
+    setState(() => _aspectMode = next);
+    _flashQuick('Oran: ${next.label}');
     _restartHideTimer();
   }
 
   void _cycleSpeed() {
-    const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
     final nextIdx = (speeds.indexOf(_playbackSpeed) + 1) % speeds.length;
     setState(() => _playbackSpeed = speeds[nextIdx]);
     _player.setRate(_playbackSpeed);
-    _flashGesture('${_playbackSpeed}x');
+    _flashQuick('Hız: ${_playbackSpeed}x');
     _restartHideTimer();
+  }
+
+  void _showPlaylistSheet() {
+    _hideTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Icon(Icons.playlist_play, color: AppTheme.accent),
+                    SizedBox(width: 8),
+                    Text(
+                      'Bölümler',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: AppTheme.divider),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: widget.queue.length,
+                  itemBuilder: (_, idx) {
+                    final item = widget.queue[idx];
+                    final active = idx == _currentIndex;
+                    return ListTile(
+                      leading: Icon(
+                        active ? Icons.play_arrow_rounded : Icons.movie_outlined,
+                        color: active ? AppTheme.accent : AppTheme.textSecondary,
+                      ),
+                      title: Text(
+                        item.subtitle ?? item.title,
+                        style: TextStyle(
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w400,
+                          color: active ? AppTheme.accent : AppTheme.textPrimary,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _playEpisodeAt(idx);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(_restartHideTimer);
+  }
+
+  void _showPlayerSettingsSheet() {
+    _hideTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Oynatıcı Ayarları',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Playback Speed
+                      const Text(
+                        'Oynatma Hızı',
+                        style: TextStyle(
+                          color: AppTheme.accent,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final spd in const [
+                            0.5,
+                            0.75,
+                            1.0,
+                            1.25,
+                            1.5,
+                            1.75,
+                            2.0,
+                          ])
+                            ChoiceChip(
+                              label: Text('${spd}x'),
+                              selected: _playbackSpeed == spd,
+                              onSelected: (_) {
+                                setState(() => _playbackSpeed = spd);
+                                _player.setRate(spd);
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // Aspect Ratio
+                      const Text(
+                        'Ekran Oranı',
+                        style: TextStyle(
+                          color: AppTheme.accent,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final mode in _AspectMode.values)
+                            ChoiceChip(
+                              label: Text(mode.label),
+                              selected: _aspectMode == mode,
+                              onSelected: (_) {
+                                setState(() => _aspectMode = mode);
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // Sleep Timer
+                      const Text(
+                        'Uyku Zamanlayıcısı',
+                        style: TextStyle(
+                          color: AppTheme.accent,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Kapalı'),
+                            selected: _sleepMinutesRemaining == null,
+                            onSelected: (_) {
+                              _setSleepTimer(null);
+                              setSheetState(() {});
+                            },
+                          ),
+                          for (final min in const [15, 30, 45, 60])
+                            ChoiceChip(
+                              label: Text('$min dk'),
+                              selected: _sleepMinutesRemaining == min,
+                              onSelected: (_) {
+                                _setSleepTimer(min);
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+
+                      const Divider(color: AppTheme.divider, height: 24),
+
+                      // Decoder & Audio switches
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Donanım Hızlandırma (HW+)'),
+                        subtitle: const Text(
+                          'Takılma olursa kapatıp yazılım çözücüye (SW) geçin.',
+                          style: TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        value: _hwDecodeEnabled,
+                        onChanged: (v) async {
+                          setState(() => _hwDecodeEnabled = v);
+                          await _configureMpvProperties();
+                          setSheetState(() {});
+                        },
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Stereo Downmix (5.1 → 2.0)'),
+                        subtitle: const Text(
+                          'Çok kanallı MKV filmlerde diyalog sesini netleştirir.',
+                          style: TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        value: _stereoDownmix,
+                        onChanged: (v) async {
+                          setState(() => _stereoDownmix = v);
+                          await _configureMpvProperties();
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(_restartHideTimer);
   }
 
   void _showTracksSheet() {
@@ -344,45 +717,114 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'Ses ve Altyazı',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Audio Tracks
-                      const Text(
-                        'Ses Parçası',
-                        style: TextStyle(
-                          color: AppTheme.accent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (audioTracks.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text(
-                            'Varsayılan ses parçası',
-                            style: TextStyle(color: AppTheme.textSecondary),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Ses ve Altyazı',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
                           ),
-                        )
-                      else
-                        for (final track in audioTracks)
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Audio Tracks
+                        const Text(
+                          'Ses Parçası',
+                          style: TextStyle(
+                            color: AppTheme.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (audioTracks.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              'Varsayılan ses parçası',
+                              style: TextStyle(color: AppTheme.textSecondary),
+                            ),
+                          )
+                        else
+                          for (final track in audioTracks)
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                activeAudio.id == track.id
+                                    ? Icons.radio_button_checked
+                                    : Icons.radio_button_off,
+                                color: AppTheme.accent,
+                              ),
+                              title: Text(
+                                track.title ??
+                                    track.language ??
+                                    'Ses #${track.id}',
+                              ),
+                              onTap: () {
+                                _player.setAudioTrack(track);
+                                Navigator.pop(ctx);
+                              },
+                            ),
+
+                        const Divider(color: AppTheme.divider, height: 22),
+
+                        // Subtitles
+                        const Text(
+                          'Altyazı',
+                          style: TextStyle(
+                            color: AppTheme.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            activeSub.id == 'no' &&
+                                    _activeExternalSubPath == null
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: AppTheme.accent,
+                          ),
+                          title: const Text('Kapalı'),
+                          onTap: () {
+                            _player.setSubtitleTrack(SubtitleTrack.no());
+                            setState(() => _activeExternalSubPath = null);
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                        for (final ext in _externalSubtitles)
                           ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(
-                              activeAudio.id == track.id
+                              _activeExternalSubPath == ext.path
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_off,
+                              color: AppTheme.accent,
+                            ),
+                            title: Text('${ext.label} (Harici)'),
+                            onTap: () async {
+                              await _selectExternalSubtitle(ext);
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            },
+                          ),
+                        for (final track in subtitleTracks)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              activeSub.id == track.id &&
+                                      _activeExternalSubPath == null
                                   ? Icons.radio_button_checked
                                   : Icons.radio_button_off,
                               color: AppTheme.accent,
@@ -390,125 +832,116 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             title: Text(
                               track.title ??
                                   track.language ??
-                                  'Ses #${track.id}',
+                                  'Gömülü Altyazı #${track.id}',
                             ),
                             onTap: () {
-                              _player.setAudioTrack(track);
+                              _player.setSubtitleTrack(track);
+                              setState(() => _activeExternalSubPath = null);
                               Navigator.pop(ctx);
                             },
                           ),
 
-                      const Divider(color: AppTheme.divider, height: 24),
+                        const Divider(color: AppTheme.divider, height: 22),
 
-                      // Subtitles
-                      const Text(
-                        'Altyazı',
-                        style: TextStyle(
-                          color: AppTheme.accent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          activeSub.id == 'no' && _activeExternalSubPath == null
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
-                          color: AppTheme.accent,
-                        ),
-                        title: const Text('Kapalı'),
-                        onTap: () {
-                          _player.setSubtitleTrack(SubtitleTrack.no());
-                          setState(() => _activeExternalSubPath = null);
-                          Navigator.pop(ctx);
-                        },
-                      ),
-                      for (final ext in _externalSubtitles)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            _activeExternalSubPath == ext.path
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
+                        // Subtitle Appearance & Sync
+                        const Text(
+                          'Altyazı Görünümü & Senkron',
+                          style: TextStyle(
                             color: AppTheme.accent,
+                            fontWeight: FontWeight.w600,
                           ),
-                          title: Text('${ext.label} (Harici)'),
-                          onTap: () async {
-                            await _selectExternalSubtitle(ext);
-                            if (ctx.mounted) Navigator.pop(ctx);
-                          },
                         ),
-                      for (final track in subtitleTracks)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            activeSub.id == track.id &&
-                                    _activeExternalSubPath == null
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: AppTheme.accent,
-                          ),
-                          title: Text(
-                            track.title ??
-                                track.language ??
-                                'Gömülü Altyazı #${track.id}',
-                          ),
-                          onTap: () {
-                            _player.setSubtitleTrack(track);
-                            setState(() => _activeExternalSubPath = null);
-                            Navigator.pop(ctx);
-                          },
-                        ),
-
-                      const Divider(color: AppTheme.divider, height: 24),
-
-                      // Subtitle Delay & Size
-                      Row(
-                        children: [
-                          const Text('Altyazı Gecikmesi:'),
-                          const Spacer(),
-                          IconButton(
-                            icon: const Icon(Icons.remove_circle_outline),
-                            onPressed: () async {
-                              await _setSubtitleDelay(-0.1);
-                              setSheetState(() {});
-                            },
-                          ),
-                          Text(
-                            '${(_subtitleDelaySec * 1000).round()} ms',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle_outline),
-                            onPressed: () async {
-                              await _setSubtitleDelay(0.1);
-                              setSheetState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          const Text('Yazı Boyutu:'),
-                          Expanded(
-                            child: Slider(
-                              value: _subtitleFontSize,
-                              min: 14,
-                              max: 40,
-                              divisions: 13,
-                              label: '${_subtitleFontSize.round()}',
-                              onChanged: (v) {
-                                setState(() => _subtitleFontSize = v);
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Text('Gecikme:'),
+                            const Spacer(),
+                            IconButton(
+                              icon: const Icon(Icons.remove_circle_outline),
+                              onPressed: () async {
+                                await _setSubtitleDelay(-0.1);
                                 setSheetState(() {});
                               },
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                            Text(
+                              '${(_subtitleDelaySec * 1000).round()} ms',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.add_circle_outline),
+                              onPressed: () async {
+                                await _setSubtitleDelay(0.1);
+                                setSheetState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 82,
+                              child: Text('Boyut (${_subtitleFontSize.round()})'),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: _subtitleFontSize,
+                                min: 18,
+                                max: 56,
+                                divisions: 19,
+                                onChanged: (v) {
+                                  setState(() => _subtitleFontSize = v);
+                                  setSheetState(() {});
+                                },
+                                onChangeEnd: (_) => _saveSubtitlePrefs(),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 82,
+                              child: Text(
+                                'Konum (${_subtitleBottomPadding.round()})',
+                              ),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: _subtitleBottomPadding,
+                                min: 12,
+                                max: 110,
+                                divisions: 14,
+                                onChanged: (v) {
+                                  setState(() => _subtitleBottomPadding = v);
+                                  setSheetState(() {});
+                                },
+                                onChangeEnd: (_) => _saveSubtitlePrefs(),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Text('Renk:'),
+                            const SizedBox(width: 12),
+                            for (var i = 0; i < _subColors.length; i++)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(_subColors[i].name),
+                                  selected: _subtitleColorIndex == i,
+                                  onSelected: (_) {
+                                    setState(() => _subtitleColorIndex = i);
+                                    _saveSubtitlePrefs();
+                                    setSheetState(() {});
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -520,7 +953,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   String _formatDuration(Duration d) {
-    final totalSecs = d.inSeconds;
+    final totalSecs = d.inSeconds.abs();
     final h = totalSecs ~/ 3600;
     final m = (totalSecs % 3600) ~/ 60;
     final s = totalSecs % 60;
@@ -532,8 +965,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _gestureTimer?.cancel();
+    _feedbackTimer?.cancel();
     _progressSaveTimer?.cancel();
+    _sleepTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
@@ -545,105 +979,247 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
+    final screenSize = MediaQuery.sizeOf(context);
+    final subColor = _subColors[_subtitleColorIndex].color;
+
+    Widget videoWidget = Video(
+      controller: _controller,
+      fit: _aspectMode.boxFit,
+      controls: NoVideoControls,
+      subtitleViewConfiguration: SubtitleViewConfiguration(
+        style: TextStyle(
+          fontSize: _subtitleFontSize,
+          height: 1.32,
+          color: subColor,
+          fontWeight: FontWeight.w700,
+          shadows: const [
+            Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1.2, 1.2)),
+            Shadow(color: Colors.black, blurRadius: 4, offset: Offset(-1.2, -1.2)),
+            Shadow(color: Colors.black, blurRadius: 8, offset: Offset(0, 2)),
+          ],
+        ),
+        padding: EdgeInsets.fromLTRB(28, 0, 28, _subtitleBottomPadding),
+      ),
+    );
+
+    if (_aspectMode.aspectRatio != null) {
+      videoWidget = AspectRatio(
+        aspectRatio: _aspectMode.aspectRatio!,
+        child: videoWidget,
+      );
+    }
+
+    final remaining = _duration - _position;
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Video Surface (libmpv)
-          Center(
-            child: Video(
-              controller: _controller,
-              fit: _videoFit,
-              controls: NoVideoControls,
-              subtitleViewConfiguration: SubtitleViewConfiguration(
-                style: TextStyle(
-                  fontSize: _subtitleFontSize,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  backgroundColor: const Color(0x88000000),
-                ),
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-              ),
-            ),
-          ),
+          // 1. Video Surface
+          Center(child: videoWidget),
 
-          // 2. Software brightness dim overlay
-          if (_brightnessOverlay > 0)
-            IgnorePointer(
-              child: Container(
-                color: Colors.black.withValues(alpha: _brightnessOverlay),
-              ),
-            ),
-
-          // 3. Gesture layer (tap, double-tap seek, left brightness, right volume)
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: _toggleControls,
-            onDoubleTapDown: (details) {
-              if (_isLocked) return;
-              final isLeft = details.globalPosition.dx < screenWidth / 2;
-              _seekRelative(isLeft ? -10 : 10);
-            },
-            onVerticalDragUpdate: (details) {
-              if (_isLocked) return;
-              final isLeft = details.globalPosition.dx < screenWidth / 2;
-              final delta = -details.delta.dy / 220.0;
-              if (isLeft) {
+          // 2. Full-screen Gesture Layer (always active on middle area even when HUD is open)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _toggleControls,
+              onDoubleTapDown: (details) {
+                if (_isLocked) return;
+                final isLeft =
+                    details.globalPosition.dx < screenSize.width / 2;
+                _seekRelative(isLeft ? -10 : 10);
+              },
+              onVerticalDragStart: (details) {
+                if (_isLocked) return;
+                final isLeft =
+                    details.globalPosition.dx < screenSize.width / 2;
                 setState(() {
-                  _brightnessOverlay =
-                      (_brightnessOverlay - delta).clamp(0.0, 0.75);
+                  _activeGesture = isLeft
+                      ? _ActiveGesture.brightness
+                      : _ActiveGesture.volume;
                 });
-                final pct = ((1.0 - (_brightnessOverlay / 0.75)) * 100).round();
-                _flashGesture('Parlaklık: %$pct');
-              } else {
-                _volume = (_volume + delta * 100).clamp(0.0, 100.0);
-                _player.setVolume(_volume);
-                _flashGesture('Ses: %${_volume.round()}');
-              }
-            },
-            child: const SizedBox.expand(),
+              },
+              onVerticalDragUpdate: (details) {
+                if (_isLocked) return;
+                final delta = -details.delta.dy / (screenSize.height * 0.65);
+                if (_activeGesture == _ActiveGesture.brightness) {
+                  _applyBrightness(_brightness + delta);
+                  setState(() {});
+                } else if (_activeGesture == _ActiveGesture.volume) {
+                  _volume = (_volume + delta * 150.0).clamp(0.0, 150.0);
+                  _player.setVolume(_volume);
+                  setState(() {});
+                }
+              },
+              onVerticalDragEnd: (_) {
+                if (_activeGesture == _ActiveGesture.brightness ||
+                    _activeGesture == _ActiveGesture.volume) {
+                  setState(() => _activeGesture = _ActiveGesture.none);
+                }
+              },
+              onHorizontalDragStart: (details) {
+                if (_isLocked || _duration.inMilliseconds <= 0) return;
+                _gestureStartX = details.globalPosition.dx;
+                _seekStartPos = _position;
+                setState(() {
+                  _activeGesture = _ActiveGesture.seek;
+                  _seekPreviewPos = _position;
+                });
+              },
+              onHorizontalDragUpdate: (details) {
+                if (_isLocked || _activeGesture != _ActiveGesture.seek) return;
+                final dx = details.globalPosition.dx - _gestureStartX;
+                // 100px horizontal drag = ~15 seconds seek
+                final deltaSec = (dx / 100.0 * 15.0).round();
+                final targetMs =
+                    (_seekStartPos.inMilliseconds + deltaSec * 1000)
+                        .clamp(0, _duration.inMilliseconds);
+                setState(() {
+                  _seekPreviewPos = Duration(milliseconds: targetMs);
+                });
+              },
+              onHorizontalDragEnd: (_) {
+                if (_activeGesture == _ActiveGesture.seek &&
+                    _seekPreviewPos != null) {
+                  _player.seek(_seekPreviewPos!);
+                  _saveProgressNow();
+                }
+                setState(() {
+                  _activeGesture = _ActiveGesture.none;
+                  _seekPreviewPos = null;
+                });
+              },
+            ),
           ),
 
-          // 4. Buffering indicator
+          // 3. Buffering indicator
           if (_isBuffering)
-            const Center(
-              child: CircularProgressIndicator(color: AppTheme.accent),
+            const IgnorePointer(
+              child: Center(
+                child: CircularProgressIndicator(color: AppTheme.accent),
+              ),
             ),
 
-          // 5. Gesture feedback pill
-          if (_gestureIndicator != null)
-            Center(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.75),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  _gestureIndicator!,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
+          // 4. Vertical Brightness Bar (Left)
+          if (_activeGesture == _ActiveGesture.brightness)
+            IgnorePointer(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 32),
+                  child: _VerticalMeter(
+                    icon: _brightness < 0.35
+                        ? Icons.brightness_low
+                        : _brightness < 0.7
+                            ? Icons.brightness_medium
+                            : Icons.brightness_high,
+                    value: _brightness,
+                    label: '%${(_brightness * 100).round()}',
                   ),
                 ),
               ),
             ),
 
-          // 6. Locked overlay
+          // 5. Vertical Volume Bar (Right, supports up to 150% boost)
+          if (_activeGesture == _ActiveGesture.volume)
+            IgnorePointer(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 32),
+                  child: _VerticalMeter(
+                    icon: _volume == 0
+                        ? Icons.volume_off
+                        : _volume < 50
+                            ? Icons.volume_down
+                            : Icons.volume_up,
+                    value: (_volume / 150.0).clamp(0.0, 1.0),
+                    label: '%${_volume.round()}',
+                    isBoosted: _volume > 100,
+                  ),
+                ),
+              ),
+            ),
+
+          // 6. Swipe-to-Seek Center Preview
+          if (_activeGesture == _ActiveGesture.seek && _seekPreviewPos != null)
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppTheme.accent.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${_formatDuration(_seekPreviewPos!)} / ${_formatDuration(_duration)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Builder(
+                        builder: (_) {
+                          final diffSec =
+                              (_seekPreviewPos! - _seekStartPos).inSeconds;
+                          final sign = diffSec >= 0 ? '+' : '';
+                          return Text(
+                            '$sign${diffSec}s',
+                            style: const TextStyle(
+                              color: AppTheme.accent,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          // 7. Quick Feedback Pill (+10s, Speed, Aspect, etc.)
+          if (_quickFeedback != null && _activeGesture == _ActiveGesture.none)
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _quickFeedback!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // 8. Locked Unlock Button
           if (_isLocked && _showControls)
             Positioned(
               left: 20,
               top: 20,
               child: SafeArea(
                 child: IconButton.filled(
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black54,
-                  ),
+                  style: IconButton.styleFrom(backgroundColor: Colors.black54),
                   icon: const Icon(Icons.lock_open, color: AppTheme.accent),
                   onPressed: () {
                     setState(() => _isLocked = false);
@@ -653,215 +1229,371 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
 
-          // 7. Full Controls HUD
+          // 9. HUD Top Bar (positioned only at top so middle stays open for gestures!)
           if (!_isLocked && _showControls)
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xB3000000),
-                    Colors.transparent,
-                    Colors.transparent,
-                    Color(0xCC000000),
-                  ],
-                  stops: [0.0, 0.25, 0.7, 1.0],
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xCC000000), Colors.transparent],
+                  ),
                 ),
-              ),
-              child: SafeArea(
-                child: Column(
-                  children: [
-                    // Top Bar
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.arrow_back,
-                                color: Colors.white),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back, color: Colors.white),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _currentItem.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_currentItem.subtitle != null)
                                 Text(
-                                  _currentItem.title,
+                                  _currentItem.subtitle!,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white70,
+                                    fontSize: 12,
                                   ),
                                 ),
-                                if (_currentItem.subtitle != null)
-                                  Text(
-                                    _currentItem.subtitle!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                              ],
+                            ],
+                          ),
+                        ),
+                        if (_sleepMinutesRemaining != null)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accentSoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '🌙 ${_sleepMinutesRemaining}dk',
+                              style: const TextStyle(
+                                color: AppTheme.accent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
+                        if (widget.queue.length > 1)
                           IconButton(
-                            tooltip: 'Ekranı Kilitle',
-                            icon: const Icon(Icons.lock_outline,
-                                color: Colors.white),
-                            onPressed: () => setState(() => _isLocked = true),
+                            tooltip: 'Bölümler',
+                            icon: const Icon(
+                              Icons.playlist_play,
+                              color: Colors.white,
+                            ),
+                            onPressed: _showPlaylistSheet,
                           ),
-                          IconButton(
-                            tooltip: 'Ses ve Altyazı',
-                            icon: const Icon(Icons.subtitles_outlined,
-                                color: Colors.white),
-                            onPressed: _showTracksSheet,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const Spacer(),
-
-                    // Center Transport Controls
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
                         IconButton(
-                          iconSize: 38,
-                          color: Colors.white,
-                          icon: const Icon(Icons.replay_10),
-                          onPressed: () {
-                            _seekRelative(-10);
-                            _restartHideTimer();
-                          },
+                          tooltip: 'Ekranı Döndür',
+                          icon: const Icon(
+                            Icons.screen_rotation,
+                            color: Colors.white,
+                            size: 21,
+                          ),
+                          onPressed: _toggleOrientation,
                         ),
-                        const SizedBox(width: 28),
                         IconButton(
-                          iconSize: 56,
-                          color: AppTheme.accent,
-                          icon: Icon(
-                            _isPlaying
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_filled,
+                          tooltip: 'Ekranı Kilitle',
+                          icon: const Icon(
+                            Icons.lock_outline,
+                            color: Colors.white,
                           ),
-                          onPressed: () {
-                            _player.playOrPause();
-                            _restartHideTimer();
-                          },
+                          onPressed: () => setState(() => _isLocked = true),
                         ),
-                        const SizedBox(width: 28),
                         IconButton(
-                          iconSize: 38,
-                          color: Colors.white,
-                          icon: const Icon(Icons.forward_10),
-                          onPressed: () {
-                            _seekRelative(10);
-                            _restartHideTimer();
-                          },
+                          tooltip: 'Ses ve Altyazı',
+                          icon: const Icon(
+                            Icons.subtitles_outlined,
+                            color: Colors.white,
+                          ),
+                          onPressed: _showTracksSheet,
+                        ),
+                        IconButton(
+                          tooltip: 'Oynatıcı Ayarları',
+                          icon: const Icon(Icons.tune, color: Colors.white),
+                          onPressed: _showPlayerSettingsSheet,
                         ),
                       ],
                     ),
-
-                    const Spacer(),
-
-                    // Bottom Seekbar & Extra Controls
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                _formatDuration(_position),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              Expanded(
-                                child: SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 3,
-                                    thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 7,
-                                    ),
-                                    activeTrackColor: AppTheme.accent,
-                                    thumbColor: AppTheme.accent,
-                                    inactiveTrackColor: Colors.white24,
-                                  ),
-                                  child: Slider(
-                                    value: _duration.inMilliseconds > 0
-                                        ? _position.inMilliseconds
-                                            .clamp(0, _duration.inMilliseconds)
-                                            .toDouble()
-                                        : 0,
-                                    max: _duration.inMilliseconds > 0
-                                        ? _duration.inMilliseconds.toDouble()
-                                        : 1,
-                                    onChanged: (v) {
-                                      _player.seek(
-                                        Duration(milliseconds: v.round()),
-                                      );
-                                      _restartHideTimer();
-                                    },
-                                    onChangeEnd: (_) => _saveProgressNow(),
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                _formatDuration(_duration),
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              TextButton.icon(
-                                onPressed: _cycleSpeed,
-                                icon: const Icon(Icons.speed,
-                                    size: 18, color: Colors.white70),
-                                label: Text(
-                                  '${_playbackSpeed}x',
-                                  style: const TextStyle(color: Colors.white),
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: _cycleAspectFit,
-                                icon: const Icon(Icons.aspect_ratio,
-                                    size: 18, color: Colors.white70),
-                                label: const Text(
-                                  'Oran',
-                                  style: TextStyle(color: Colors.white),
-                                ),
-                              ),
-                              const Spacer(),
-                              if (_hasNext)
-                                FilledButton.icon(
-                                  onPressed: _playNextEpisode,
-                                  icon: const Icon(Icons.skip_next, size: 18),
-                                  label: const Text('Sonraki Bölüm'),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
+
+          // 10. HUD Center Transport Controls (only centered Row, doesn't block side drags!)
+          if (!_isLocked &&
+              _showControls &&
+              _activeGesture == _ActiveGesture.none)
+            Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_hasPrevious) ...[
+                    IconButton(
+                      iconSize: 32,
+                      color: Colors.white,
+                      icon: const Icon(Icons.skip_previous_rounded),
+                      onPressed: () => _playEpisodeAt(_currentIndex - 1),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  IconButton(
+                    iconSize: 38,
+                    color: Colors.white,
+                    icon: const Icon(Icons.replay_10),
+                    onPressed: () {
+                      _seekRelative(-10);
+                      _restartHideTimer();
+                    },
+                  ),
+                  const SizedBox(width: 22),
+                  IconButton(
+                    iconSize: 58,
+                    color: AppTheme.accent,
+                    icon: Icon(
+                      _isPlaying
+                          ? Icons.pause_circle_filled
+                          : Icons.play_circle_filled,
+                    ),
+                    onPressed: () {
+                      _player.playOrPause();
+                      _restartHideTimer();
+                    },
+                  ),
+                  const SizedBox(width: 22),
+                  IconButton(
+                    iconSize: 38,
+                    color: Colors.white,
+                    icon: const Icon(Icons.forward_10),
+                    onPressed: () {
+                      _seekRelative(10);
+                      _restartHideTimer();
+                    },
+                  ),
+                  if (_hasNext) ...[
+                    const SizedBox(width: 12),
+                    IconButton(
+                      iconSize: 32,
+                      color: Colors.white,
+                      icon: const Icon(Icons.skip_next_rounded),
+                      onPressed: () => _playEpisodeAt(_currentIndex + 1),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+          // 11. HUD Bottom Seekbar & Controls
+          if (!_isLocked && _showControls)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Color(0xD8000000), Colors.transparent],
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              _formatDuration(_position),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Expanded(
+                              child: SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: 3.5,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 7,
+                                  ),
+                                  activeTrackColor: AppTheme.accent,
+                                  thumbColor: AppTheme.accent,
+                                  inactiveTrackColor: Colors.white24,
+                                ),
+                                child: Slider(
+                                  value: _duration.inMilliseconds > 0
+                                      ? _position.inMilliseconds
+                                          .clamp(0, _duration.inMilliseconds)
+                                          .toDouble()
+                                      : 0,
+                                  max: _duration.inMilliseconds > 0
+                                      ? _duration.inMilliseconds.toDouble()
+                                      : 1,
+                                  onChanged: (v) {
+                                    _player.seek(
+                                      Duration(milliseconds: v.round()),
+                                    );
+                                    _restartHideTimer();
+                                  },
+                                  onChangeEnd: (_) => _saveProgressNow(),
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () => setState(
+                                () => _showRemainingTime = !_showRemainingTime,
+                              ),
+                              child: Text(
+                                _showRemainingTime
+                                    ? '-${_formatDuration(remaining)}'
+                                    : _formatDuration(_duration),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            TextButton.icon(
+                              onPressed: _cycleSpeed,
+                              icon: const Icon(
+                                Icons.speed,
+                                size: 17,
+                                color: Colors.white70,
+                              ),
+                              label: Text(
+                                '${_playbackSpeed}x',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _cycleAspectMode,
+                              icon: const Icon(
+                                Icons.aspect_ratio,
+                                size: 17,
+                                color: Colors.white70,
+                              ),
+                              label: Text(
+                                _aspectMode.label,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            const Spacer(),
+                            if (_hasNext)
+                              FilledButton.icon(
+                                onPressed: () =>
+                                    _playEpisodeAt(_currentIndex + 1),
+                                icon: const Icon(Icons.skip_next, size: 18),
+                                label: const Text('Sonraki Bölüm'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VerticalMeter extends StatelessWidget {
+  const _VerticalMeter({
+    required this.icon,
+    required this.value,
+    required this.label,
+    this.isBoosted = false,
+  });
+
+  final IconData icon;
+  final double value;
+  final String label;
+  final bool isBoosted;
+
+  @override
+  Widget build(BuildContext context) {
+    final fillColor = isBoosted ? AppTheme.danger : AppTheme.accent;
+
+    return Container(
+      width: 54,
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: fillColor, size: 22),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 8,
+            height: 110,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Stack(
+                alignment: Alignment.bottomCenter,
+                children: [
+                  Container(color: Colors.white24),
+                  FractionallySizedBox(
+                    heightFactor: value.clamp(0.0, 1.0),
+                    widthFactor: 1.0,
+                    child: Container(color: fillColor),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ],
       ),
     );
