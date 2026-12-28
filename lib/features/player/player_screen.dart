@@ -210,7 +210,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       await _brightnessChannel.invokeMethod<void>('resetBrightness');
     } catch (_) {}
     await WakelockPlus.disable();
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.immersiveSticky,
+      overlays: [SystemUiOverlay.top],
+    );
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
