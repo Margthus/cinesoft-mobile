@@ -6,9 +6,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/database/database_provider.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/network/tmdb_client.dart';
 import '../../core/storage/permission_service.dart';
 import '../scanner/scan_controller.dart';
@@ -350,8 +352,24 @@ class BridgeController extends Notifier<BridgeState> {
     if (pc == null || _pendingQueue.isEmpty) return;
 
     _isWorkerRunning = true;
+    // Request Android 13+ notification permission once so transfer progress shows in status bar
+    try {
+      if (Platform.isAndroid && !await Permission.notification.isGranted) {
+        await Permission.notification.request();
+      }
+    } catch (_) {}
+
     await _setHighPerfLock(true);
+    final s = AppStrings.of(ref.read(settingsProvider).language);
+    try {
+      await _transferChannel.invokeMethod<void>('startTransferService', {
+        'title': s.transfers,
+        'subtitle': s.transferQueued,
+      });
+    } catch (_) {}
+
     var anyCompleted = false;
+    var lastNotifMs = 0;
 
     try {
       final svc = ref.read(bridgeServiceProvider);
@@ -387,6 +405,23 @@ class BridgeController extends Notifier<BridgeState> {
                   bytesPerSec: speed,
                 ),
               );
+
+              final nowMs = DateTime.now().millisecondsSinceEpoch;
+              if (nowMs - lastNotifMs >= 600) {
+                lastNotifMs = nowMs;
+                final pct = total > 0
+                    ? ((received / total) * 100).round().clamp(0, 100)
+                    : 0;
+                final mbps = (speed / (1024 * 1024)).toStringAsFixed(1);
+                _transferChannel.invokeMethod<void>(
+                  'updateTransferNotification',
+                  {
+                    'title': job.file.fileName,
+                    'subtitle': '$pct% • $mbps MB/s',
+                    'progress': pct,
+                  },
+                ).catchError((_) {});
+              }
             },
           );
 
@@ -451,6 +486,11 @@ class BridgeController extends Notifier<BridgeState> {
     } finally {
       _isWorkerRunning = false;
       await _setHighPerfLock(false);
+      try {
+        await _transferChannel.invokeMethod<void>('stopTransferService', {
+          'completedTitle': anyCompleted ? s.transferDone : null,
+        });
+      } catch (_) {}
     }
 
     if (anyCompleted) {

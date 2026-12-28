@@ -1,6 +1,7 @@
 package com.raf.raf
 
 import android.content.Context
+import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
@@ -70,6 +71,45 @@ class MainActivity : FlutterActivity() {
                 "setTransferLock" -> {
                     val active = call.argument<Boolean>("active") ?: false
                     setHighPerfTransferLock(active)
+                    result.success(null)
+                }
+                "startTransferService" -> {
+                    val title = call.argument<String>("title") ?: "Cinesoft"
+                    val subtitle = call.argument<String>("subtitle") ?: ""
+                    val intent = Intent(this, TransferForegroundService::class.java).apply {
+                        action = TransferForegroundService.ACTION_START
+                        putExtra(TransferForegroundService.EXTRA_TITLE, title)
+                        putExtra(TransferForegroundService.EXTRA_SUBTITLE, subtitle)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+                    result.success(null)
+                }
+                "updateTransferNotification" -> {
+                    val title = call.argument<String>("title") ?: "Cinesoft"
+                    val subtitle = call.argument<String>("subtitle") ?: ""
+                    val progress = call.argument<Int>("progress") ?: 0
+                    val intent = Intent(this, TransferForegroundService::class.java).apply {
+                        action = TransferForegroundService.ACTION_UPDATE
+                        putExtra(TransferForegroundService.EXTRA_TITLE, title)
+                        putExtra(TransferForegroundService.EXTRA_SUBTITLE, subtitle)
+                        putExtra(TransferForegroundService.EXTRA_PROGRESS, progress)
+                    }
+                    startService(intent)
+                    result.success(null)
+                }
+                "stopTransferService" -> {
+                    val completedTitle = call.argument<String>("completedTitle")
+                    val intent = Intent(this, TransferForegroundService::class.java).apply {
+                        action = TransferForegroundService.ACTION_STOP
+                        if (completedTitle != null) {
+                            putExtra(TransferForegroundService.EXTRA_COMPLETED_TITLE, completedTitle)
+                        }
+                    }
+                    startService(intent)
                     result.success(null)
                 }
                 else -> result.notImplemented()
