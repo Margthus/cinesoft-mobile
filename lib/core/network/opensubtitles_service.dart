@@ -12,6 +12,7 @@ class OpenSubResult {
   const OpenSubResult({
     required this.id,
     required this.url,
+    required this.fileName,
     required this.langCode,
     required this.langLabel,
     this.isHashMatch = false,
@@ -19,6 +20,7 @@ class OpenSubResult {
 
   final String id;
   final String url;
+  final String fileName;
   final String langCode;
   final String langLabel;
   final bool isHashMatch;
@@ -83,7 +85,7 @@ class OpenSubtitlesService {
   /// Resolves an IMDb ID (`tt...`) via Cinemeta catalog search (no API key required).
   Future<String?> resolveImdbId({
     required String title,
-    required String mediaType, // 'movie' | 'series'
+    required String mediaType,
   }) async {
     final catalogType = mediaType == 'series' ? 'series' : 'movie';
     final cleanTitle = title.trim();
@@ -160,10 +162,13 @@ class OpenSubtitlesService {
           subUrl.contains('hash') ||
           id.contains('hash');
 
+      final displayName = _extractFileName(raw, subUrl, id, _friendlyLang(lang));
+
       results.add(
         OpenSubResult(
           id: id,
           url: subUrl,
+          fileName: displayName,
           langCode: lang,
           langLabel: _friendlyLang(lang),
           isHashMatch: isHash,
@@ -171,16 +176,50 @@ class OpenSubtitlesService {
       );
     }
 
-    // Prioritize hash matches first
     results.sort((a, b) {
       if (a.isHashMatch != b.isHashMatch) return a.isHashMatch ? -1 : 1;
-      return a.langCode.compareTo(b.langCode);
+      return a.fileName.compareTo(b.fileName);
     });
 
     return results.take(30).toList();
   }
 
-  /// Downloads subtitle text and saves it alongside [videoPath] as UTF-8 `.srt`.
+  String _extractFileName(
+    Map<dynamic, dynamic> raw,
+    String url,
+    String id,
+    String langLabel,
+  ) {
+    for (final key in const [
+      'SubFileName',
+      'subtitle_file_name',
+      'filename',
+      'file_name',
+      'MovieReleaseName',
+      'movie_release_name',
+      'release',
+      'title',
+    ]) {
+      final val = raw[key]?.toString().trim();
+      if (val != null && val.isNotEmpty) return val;
+    }
+
+    // Try extracting readable filename from URL path
+    try {
+      final uri = Uri.parse(url);
+      if (uri.pathSegments.isNotEmpty) {
+        final last = Uri.decodeComponent(uri.pathSegments.last).trim();
+        if (last.isNotEmpty && last != 'subtitles') {
+          return last;
+        }
+      }
+    } catch (_) {}
+
+    return id.isNotEmpty ? 'OpenSubtitles #$id ($langLabel)' : langLabel;
+  }
+
+  /// Downloads subtitle text, normalizes encoding (UTF-8 / Windows-1254 Turkish)
+  /// and line endings so libmpv seeking never drifts, and saves alongside [videoPath].
   Future<String> downloadSubtitle({
     required OpenSubResult sub,
     required String videoPath,
@@ -198,28 +237,74 @@ class OpenSubtitlesService {
       throw Exception('Empty subtitle response');
     }
 
-    // Decode UTF-8 cleanly (fallback to Latin-1 if legacy encoding)
     String text;
     try {
       text = utf8.decode(bytes, allowMalformed: false);
     } catch (_) {
-      text = latin1.decode(bytes);
+      text = _decodeWindows1254(bytes);
     }
+
+    // Strip UTF-8 BOM and normalize line endings for clean libmpv seeking
+    if (text.startsWith('\uFEFF')) {
+      text = text.substring(1);
+    }
+    text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
 
     final dir = p.dirname(videoPath);
     final stem = p.basenameWithoutExtension(videoPath);
     final langTag = sub.langCode.isNotEmpty ? sub.langCode : 'sub';
     var targetPath = p.join(dir, '$stem.$langTag.srt');
 
-    // Avoid overwriting if user tries multiple versions
     var counter = 2;
     while (await File(targetPath).exists()) {
       targetPath = p.join(dir, '$stem.$langTag.$counter.srt');
       counter++;
     }
 
-    await File(targetPath).writeAsString(text, encoding: utf8);
+    await File(targetPath).writeAsString('$text\n', encoding: utf8);
     return targetPath;
+  }
+
+  /// Decodes legacy Turkish Windows-1254 (CP1254) bytes into proper UTF-8 string.
+  String _decodeWindows1254(List<int> bytes) {
+    const cp1254Map = <int, int>{
+      0x80: 0x20AC,
+      0x82: 0x201A,
+      0x83: 0x0192,
+      0x84: 0x201E,
+      0x85: 0x2026,
+      0x86: 0x2020,
+      0x87: 0x2021,
+      0x88: 0x02C6,
+      0x89: 0x2030,
+      0x8A: 0x0160,
+      0x8B: 0x2039,
+      0x8C: 0x0152,
+      0x91: 0x2018,
+      0x92: 0x2019,
+      0x93: 0x201C,
+      0x94: 0x201D,
+      0x95: 0x2022,
+      0x96: 0x2013,
+      0x97: 0x2014,
+      0x98: 0x02DC,
+      0x99: 0x2122,
+      0x9A: 0x0161,
+      0x9B: 0x203A,
+      0x9C: 0x0153,
+      0x9F: 0x0178,
+      0xD0: 0x011E, // Ğ
+      0xDD: 0x0130, // İ
+      0xDE: 0x015E, // Ş
+      0xF0: 0x011F, // ğ
+      0xFD: 0x0131, // ı
+      0xFE: 0x015F, // ş
+    };
+    final sb = StringBuffer();
+    for (final b in bytes) {
+      sb.writeCharCode(cp1254Map[b] ?? b);
+    }
+    return sb.toString();
   }
 
   String _friendlyLang(String code) {

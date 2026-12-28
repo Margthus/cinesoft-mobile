@@ -140,7 +140,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   // Gestures
   double _brightness = 0.5;
-  double _volume = 100.0; // 0..150 (150% boost)
+  double _volume = 100.0; // 0..100 = Android hardware STREAM_MUSIC, 100..200 = mpv boost
   _ActiveGesture _activeGesture = _ActiveGesture.none;
   double _gestureStartX = 0;
   Duration _seekStartPos = Duration.zero;
@@ -198,14 +198,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     await _openCurrentItem();
   }
 
+  Future<void> _applyVolume(double value) async {
+    _volume = value.clamp(0.0, 200.0);
+    final hwPct = _volume.clamp(0.0, 100.0);
+    final mpvVol = _volume <= 100.0 ? 100.0 : _volume;
+    try {
+      await _brightnessChannel.invokeMethod<void>(
+        'setSystemVolume',
+        {'value': hwPct},
+      );
+    } catch (_) {}
+    await _player.setVolume(mpvVol);
+  }
+
   Future<void> _initNativePlayerControl() async {
     _brightnessChannel.setMethodCallHandler((call) async {
       if (call.method == 'onVolumeKey' && mounted && !_isLocked) {
         final delta = (call.arguments is num)
             ? (call.arguments as num).toDouble()
             : 0.0;
-        _volume = (_volume + delta).clamp(0.0, 150.0);
-        _player.setVolume(_volume);
+        await _applyVolume(_volume + delta);
         _feedbackTimer?.cancel();
         setState(() => _activeGesture = _ActiveGesture.volume);
         _feedbackTimer = Timer(const Duration(milliseconds: 900), () {
@@ -223,6 +235,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       final val = await _brightnessChannel.invokeMethod<double>('getBrightness');
       final initial = (val ?? 0.5).clamp(0.05, 1.0);
       await _applyBrightness(initial);
+
+      final sysVol =
+          await _brightnessChannel.invokeMethod<double>('getSystemVolume');
+      if (sysVol != null) {
+        _volume = sysVol.clamp(0.0, 100.0);
+      }
+      await _player.setVolume(100.0);
       if (mounted) setState(() => _brightness = initial);
     } catch (_) {}
   }
@@ -302,7 +321,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         await native.setProperty('interpolation', 'no');
         await native.setProperty('demuxer-readahead-secs', '5');
         await native.setProperty('sub-auto', 'fuzzy');
-        await native.setProperty('volume-max', '150');
+        await native.setProperty('sub-fix-timing', 'yes');
+        await native.setProperty('demuxer-mkv-subtitle-preroll', 'yes');
+        await native.setProperty('volume-max', '200');
+        await native.setProperty('audio-normalize-downmix', 'yes');
         await native.setProperty(
           'audio-channels',
           _stereoDownmix ? 'stereo' : 'auto-safe',
@@ -395,7 +417,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
     await _player.open(Media(_currentItem.filePath), play: true);
     await _player.setRate(_playbackSpeed);
-    await _player.setVolume(_volume);
+    await _player.setVolume(_volume <= 100.0 ? 100.0 : _volume);
 
     final extSubs = await SubtitleFinder.findForVideo(_currentItem.filePath);
     if (!mounted) return;
@@ -409,6 +431,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Future<void> _selectExternalSubtitle(ExternalSubtitleFile sub) async {
+    // Clear existing subtitle track first to prevent timing overlap after seeks
+    await _player.setSubtitleTrack(SubtitleTrack.no());
     await _player.setSubtitleTrack(SubtitleTrack.uri(sub.path));
     if (mounted) {
       setState(() => _activeExternalSubPath = sub.path);
@@ -1048,9 +1072,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                                   : AppTheme.accent,
                                             ),
                                             title: Text(
-                                              '${sub.langLabel} #${idx + 1}${sub.isHashMatch ? ' • Tam Uyumlu' : ''}',
+                                              sub.fileName,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w600,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                            subtitle: Text(
+                                              sub.isHashMatch
+                                                  ? '${sub.langLabel} • Tam Uyumlu'
+                                                  : sub.langLabel,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: sub.isHashMatch
+                                                    ? AppTheme.success
+                                                    : AppTheme.textSecondary,
                                               ),
                                             ),
                                             trailing: isDl
@@ -1096,6 +1134,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                                           _activeExternalSubPath =
                                                               savedPath;
                                                         });
+                                                        await _player
+                                                            .setSubtitleTrack(
+                                                          SubtitleTrack.no(),
+                                                        );
                                                         await _player
                                                             .setSubtitleTrack(
                                                           SubtitleTrack.uri(
@@ -1476,8 +1518,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   _applyBrightness(_brightness + delta);
                   setState(() {});
                 } else if (_activeGesture == _ActiveGesture.volume) {
-                  _volume = (_volume + delta * 150.0).clamp(0.0, 150.0);
-                  _player.setVolume(_volume);
+                  _applyVolume(_volume + delta * 200.0);
                   setState(() {});
                 }
               },
@@ -1552,7 +1593,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
 
-          // 5. Vertical Volume Bar (shown on LEFT when dragging RIGHT side)
+          // 5. Vertical Volume Bar (shown on LEFT when dragging RIGHT side; 0-200%)
           if (_activeGesture == _ActiveGesture.volume)
             IgnorePointer(
               child: Align(
@@ -1565,7 +1606,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         : _volume < 50
                             ? Icons.volume_down
                             : Icons.volume_up,
-                    value: (_volume / 150.0).clamp(0.0, 1.0),
+                    value: (_volume / 200.0).clamp(0.0, 1.0),
                     label: '%${_volume.round()}',
                     isBoosted: _volume > 100,
                   ),

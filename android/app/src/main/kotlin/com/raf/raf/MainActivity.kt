@@ -2,6 +2,7 @@ package com.raf.raf
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
@@ -10,11 +11,13 @@ import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val playerControlChannelName = "com.raf.raf/brightness"
     private var playerControlChannel: MethodChannel? = null
     private var interceptVolumeKeys: Boolean = false
+    private var lockedBrightness: Float? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var cpuWakeLock: PowerManager.WakeLock? = null
 
@@ -49,14 +52,12 @@ class MainActivity : FlutterActivity() {
                     val value = (call.argument<Double>("value") ?: 0.5)
                         .toFloat()
                         .coerceIn(0.01f, 1.0f)
-                    runOnUiThread {
-                        val lp = window.attributes
-                        lp.screenBrightness = value
-                        window.attributes = lp
-                    }
+                    lockedBrightness = value
+                    applyLockedBrightness()
                     result.success(null)
                 }
                 "resetBrightness" -> {
+                    lockedBrightness = null
                     runOnUiThread {
                         val lp = window.attributes
                         lp.screenBrightness = -1.0f
@@ -64,8 +65,32 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "getSystemVolume" -> {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null) {
+                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        result.success((cur.toDouble() / max.toDouble()) * 100.0)
+                    } else {
+                        result.success(80.0)
+                    }
+                }
+                "setSystemVolume" -> {
+                    val pct = (call.argument<Double>("value") ?: 100.0).coerceIn(0.0, 100.0)
+                    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null) {
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val target = ((pct / 100.0) * max).roundToInt().coerceIn(0, max)
+                        // flags = 0 keeps Android's system volume HUD completely hidden
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    }
+                    result.success(null)
+                }
                 "setPlayerActive" -> {
                     interceptVolumeKeys = call.argument<Boolean>("active") ?: false
+                    if (!interceptVolumeKeys) {
+                        lockedBrightness = null
+                    }
                     result.success(null)
                 }
                 "setTransferLock" -> {
@@ -117,6 +142,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun applyLockedBrightness() {
+        val value = lockedBrightness ?: return
+        runOnUiThread {
+            val lp = window.attributes
+            lp.screenBrightness = value
+            window.attributes = lp
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (interceptVolumeKeys) {
+            applyLockedBrightness()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Re-enforce player brightness immediately whenever system notification shade closes
+        if (hasFocus && interceptVolumeKeys) {
+            applyLockedBrightness()
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun setHighPerfTransferLock(active: Boolean) {
         try {
@@ -162,7 +211,7 @@ class MainActivity : FlutterActivity() {
             val code = event.keyCode
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    val delta = if (code == KeyEvent.KEYCODE_VOLUME_UP) 5.0 else -5.0
+                    val delta = if (code == KeyEvent.KEYCODE_VOLUME_UP) 10.0 else -10.0
                     playerControlChannel?.invokeMethod("onVolumeKey", delta)
                 }
                 return true
