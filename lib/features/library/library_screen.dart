@@ -712,6 +712,7 @@ class _PosterCard extends StatelessWidget {
                     if (hasPoster)
                       Image.file(
                         File(item.posterLocalPath!),
+                        key: ValueKey(item.posterLocalPath),
                         fit: BoxFit.cover,
                       )
                     else

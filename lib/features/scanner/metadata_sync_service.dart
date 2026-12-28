@@ -210,13 +210,12 @@ class MetadataSyncService {
     return ok;
   }
 
-  /// Fetches missing translations for [langCode] across all matched items in the library.
+  /// Fetches missing translations and language-specific posters for [langCode]
+  /// across all matched items in the library.
   Future<int> syncMissingTranslationsForLanguage(
     String langCode, {
     MetadataProgressCallback? onProgress,
   }) async {
-    if (!await _hasNetwork()) return 0;
-
     final matchedItems = await (_db.select(_db.mediaItems)
           ..where((t) => t.tmdbId.isNotNull()))
         .get();
@@ -225,14 +224,25 @@ class MetadataSyncService {
     final existingLangRows = await (_db.select(_db.mediaTranslations)
           ..where((t) => t.langCode.equals(langCode)))
         .get();
-    final alreadyHas = existingLangRows.map((e) => e.mediaId).toSet();
+    final alreadyHasTrans = existingLangRows.map((e) => e.mediaId).toSet();
+    final shortLang = langCode.split('-').first.toLowerCase();
 
-    final missing =
-        matchedItems.where((m) => !alreadyHas.contains(m.id)).toList();
-    if (missing.isEmpty) return 0;
+    final needsWork = <MediaItem>[];
+    for (final item in matchedItems) {
+      final expectedSuffix = '_poster_$shortLang.jpg';
+      final hasLangPoster =
+          item.posterLocalPath?.endsWith(expectedSuffix) ?? false;
+      if (!alreadyHasTrans.contains(item.id) || !hasLangPoster) {
+        needsWork.add(item);
+      }
+    }
+    if (needsWork.isEmpty) return 0;
 
-    final queue = Queue<MediaItem>.from(missing);
-    final total = missing.length;
+    final online = await _hasNetwork();
+    if (!online) return 0;
+
+    final queue = Queue<MediaItem>.from(needsWork);
+    final total = needsWork.length;
     var completed = 0;
     var updated = 0;
     var aborted = false;
@@ -265,7 +275,7 @@ class MetadataSyncService {
     return updated;
   }
 
-  /// Fetches and caches a specific language translation on demand (e.g. from Details language picker).
+  /// Fetches and caches a specific language translation & poster on demand.
   Future<bool> fetchLanguageForMedia({
     required int mediaId,
     required String langCode,
@@ -283,6 +293,16 @@ class MetadataSyncService {
     );
     if (detail == null) return false;
 
+    final shortLang = langCode.split('-').first.toLowerCase();
+    String? localizedPoster;
+    if (detail.posterPath != null && detail.posterPath!.isNotEmpty) {
+      localizedPoster = await _imageCache.cacheTmdbImage(
+        tmdbPath: detail.posterPath,
+        kind: ImageKind.poster,
+        cacheFileName: '${item.type}_${item.tmdbId}_poster_$shortLang.jpg',
+      );
+    }
+
     await _db.upsertMediaTranslation(
       mediaId: mediaId,
       langCode: langCode,
@@ -290,6 +310,16 @@ class MetadataSyncService {
       overview: detail.overview,
       tagline: detail.tagline,
     );
+
+    if (localizedPoster != null && localizedPoster != item.posterLocalPath) {
+      await (_db.update(_db.mediaItems)..where((t) => t.id.equals(mediaId)))
+          .write(
+        MediaItemsCompanion(
+          posterLocalPath: Value(localizedPoster),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    }
 
     if (item.type == 'series') {
       await _hydrateSeasonsForSeries(
@@ -330,12 +360,13 @@ class MetadataSyncService {
       );
     }
 
-    // Download poster & backdrop in parallel
+    // Download poster & backdrop in parallel (poster keyed by language)
+    final shortLang = primaryLang.split('-').first.toLowerCase();
     final mediaImages = await Future.wait([
       _imageCache.cacheTmdbImage(
         tmdbPath: primaryDetail.posterPath ?? fallbackDetail?.posterPath,
         kind: ImageKind.poster,
-        cacheFileName: '${type}_${tmdbId}_poster.jpg',
+        cacheFileName: '${type}_${tmdbId}_poster_$shortLang.jpg',
       ),
       _imageCache.cacheTmdbImage(
         tmdbPath: primaryDetail.backdropPath ?? fallbackDetail?.backdropPath,
